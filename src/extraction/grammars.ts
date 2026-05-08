@@ -34,6 +34,9 @@ const WASM_GRAMMAR_FILES: Record<GrammarLanguage, string> = {
   kotlin: 'tree-sitter-kotlin.wasm',
   dart: 'tree-sitter-dart.wasm',
   pascal: 'tree-sitter-pascal.wasm',
+  zig: 'tree-sitter-zig.wasm',
+  objective_c: 'tree-sitter-objc.wasm',
+  objective_cpp: 'tree-sitter-objc.wasm',
 };
 
 /**
@@ -74,6 +77,9 @@ export const EXTENSION_MAP: Record<string, Language> = {
   '.lpr': 'pascal',
   '.dfm': 'pascal',
   '.fmx': 'pascal',
+  '.zig': 'zig',
+  '.m': 'objective_c',
+  '.mm': 'objective_cpp',
 };
 
 /**
@@ -284,6 +290,9 @@ export function getLanguageDisplayName(language: Language): string {
     svelte: 'Svelte',
     liquid: 'Liquid',
     pascal: 'Pascal / Delphi',
+    zig: 'Zig',
+    objective_c: 'Objective-C',
+    objective_cpp: 'Objective-C++',
     unknown: 'Unknown',
   };
   return names[language] || language;
