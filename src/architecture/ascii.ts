@@ -421,7 +421,11 @@ function renderFlowAscii(model: FlowModel): string {
   }
 
   const stepMap = new Map<string, FlowStep>();
-  for (const step of model.steps) stepMap.set(step.id, step);
+  const nameToStep = new Map<string, FlowStep>();
+  for (const step of model.steps) {
+    stepMap.set(step.id, step);
+    nameToStep.set(step.name, step);
+  }
 
   const entryStep = stepMap.get(model.entryPoint);
   if (!entryStep) {
@@ -438,8 +442,8 @@ function renderFlowAscii(model: FlowModel): string {
     if (seen.has(step.id)) return null;
     seen.add(step.id);
     const children: TreeNode[] = [];
-    for (const cid of step.calls) {
-      const child = stepMap.get(cid);
+    for (const callName of step.calls) {
+      const child = nameToStep.get(callName) || stepMap.get(callName);
       if (child) {
         const t = buildTree(child, new Set(seen));
         if (t) children.push(t);
