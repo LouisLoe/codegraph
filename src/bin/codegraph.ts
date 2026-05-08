@@ -1262,7 +1262,7 @@ program
   .requiredOption('-v, --view <view>', 'View: context|container|component|code|flow|sequence')
   .option('-s, --scope <path>', 'Module path for component/code views')
   .option('-e, --entry-point <symbol>', 'Entry point for flow/sequence views')
-  .option('-d, --depth <number>', 'Traversal depth', '3')
+  .option('-d, --depth <number>', 'Traversal depth', '7')
   .option('-n, --max-nodes <number>', 'Max elements in diagram', '50')
   .option('-f, --format <format>', 'Output format: ascii|mermaid|json', 'ascii')
   .option('-p, --path <path>', 'Project path')
@@ -1291,7 +1291,7 @@ program
         format: (options.format as 'mermaid' | 'json' | 'ascii') || 'ascii',
         scope: options.scope,
         entryPoint: options.entryPoint,
-        depth: parseInt(options.depth || '3', 10),
+        depth: parseInt(options.depth || '7', 10),
         maxNodes: parseInt(options.maxNodes || '50', 10),
       });
 

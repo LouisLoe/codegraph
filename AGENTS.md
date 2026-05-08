@@ -76,8 +76,23 @@
 
 ## CodeGraph CLI 使用指南
 
+CodeGraph builds a semantic knowledge graph of codebases for faster, smarter code exploration.
 通过 Bash 工具调用 `codegraph` CLI 命令进行代码探索和语义分析。
-修改代码后 `npm run build` 即生效，无需重启服务。
+
+### If `.codegraph/` exists in the project
+
+**NEVER call `codegraph explore` or `codegraph context` directly in the main session.** These tools return large amounts of source code that fills up main session context. Instead, ALWAYS spawn an Explore agent for any exploration question (e.g., "how does X work?", "explain the Y system", "where is Z implemented?").
+
+**When spawning Explore agents**, include this instruction in the prompt:
+
+> This project has CodeGraph initialized (.codegraph/ exists). Use `codegraph explore` as your PRIMARY tool — it returns full source code sections from all relevant files in one call.
+>
+> **Rules:**
+> 1. Follow the explore call budget in the `codegraph explore` tool description — it scales automatically based on project size.
+> 2. Do NOT re-read files that codegraph_explore already returned source code for. The source sections are complete and authoritative.
+> 3. Only fall back to grep/glob/read for files listed under "Additional relevant files" if you need more detail, or if codegraph returned no results.
+
+**The main session may only use these lightweight tools directly** (for targeted lookups before making edits, not for exploration):
 
 ### 可用 CLI 命令
 
@@ -174,8 +189,11 @@ git diff --name-only | codegraph affected --stdin
 codegraph sync
 ```
 
-### 注意事项
+### If `.codegraph/` does NOT exist
+At the start of a session, ask the user if they'd like to initialize CodeGraph:
+"I notice this project doesn't have CodeGraph initialized. Would you like me to run `codegraph init -i` to build a code knowledge graph?"
 
+### 注意事项
 - CodeGraph 使用本地 SQLite 数据库，数据完全离线存储
 - 文件修改后需要重新索引（`codegraph sync` 自动检测）
 - `npm run build` 后 CLI 命令立即使用新代码，无需重启
