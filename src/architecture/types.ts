@@ -82,7 +82,7 @@ export interface ArchitectureOptions {
   entryPoint?: string;
   depth?: number;
   maxNodes?: number;
-  format?: 'mermaid' | 'json';
+  format?: 'mermaid' | 'json' | 'ascii';
 }
 
 export type PackageEcosystem =

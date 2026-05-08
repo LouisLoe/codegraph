@@ -1259,7 +1259,7 @@ program
   .option('-e, --entry-point <symbol>', 'Entry point for flow/sequence views')
   .option('-d, --depth <number>', 'Traversal depth', '3')
   .option('-n, --max-nodes <number>', 'Max elements in diagram', '50')
-  .option('-f, --format <format>', 'Output format: mermaid|json', 'mermaid')
+  .option('-f, --format <format>', 'Output format: ascii|mermaid|json', 'ascii')
   .option('-p, --path <path>', 'Project path')
   .action(async (options: {
     view: string;
@@ -1283,7 +1283,7 @@ program
 
       const result = cg.getArchitecture({
         view: options.view as any,
-        format: (options.format as 'mermaid' | 'json') || 'mermaid',
+        format: (options.format as 'mermaid' | 'json' | 'ascii') || 'ascii',
         scope: options.scope,
         entryPoint: options.entryPoint,
         depth: parseInt(options.depth || '3', 10),

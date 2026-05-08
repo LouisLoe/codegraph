@@ -293,7 +293,8 @@ export const tools: ToolDefinition[] = [
 - 'flow': Call flow from an entry point
 - 'sequence': Interaction sequence between components
 
-For AI agents: Start with 'context' to understand the system, then drill into 'container' → 'component' → 'code'.`,
+For AI agents: Start with 'context' to understand the system, then drill into 'container' → 'component' → 'code'.
+IMPORTANT format selection: Default is 'mermaid' (for AI agent consumption). Use 'ascii' when the human user wants to see a terminal-friendly text diagram. Use 'json' ONLY when you need structured data for programmatic processing.`,
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -304,8 +305,8 @@ For AI agents: Start with 'context' to understand the system, then drill into 'c
         },
         format: {
           type: 'string',
-          description: 'Output format: mermaid (diagram) or json (structured data)',
-          enum: ['mermaid', 'json'],
+          description: "Output format: 'mermaid' (diagram code, default for AI agents), 'ascii' (text diagram, for human terminal display), 'json' (structured data, for programmatic processing)",
+          enum: ['ascii', 'json', 'mermaid'],
           default: 'mermaid',
         },
         scope: {
@@ -1097,7 +1098,7 @@ export class ToolHandler {
   private async handleArchitecture(args: Record<string, unknown>): Promise<ToolResult> {
     const cg = this.getCodeGraph(args.projectPath as string | undefined);
     const view = this.validateString(args.view, 'view');
-    const format = (args.format as 'mermaid' | 'json') || 'mermaid';
+    const format = (args.format as 'mermaid' | 'json' | 'ascii') || 'mermaid';
     const scope = args.scope as string | undefined;
     const entryPoint = args.entryPoint as string | undefined;
     const depth = (args.depth as number) ?? 3;

@@ -117,47 +117,8 @@
 **推荐探索路径**：`context` → `container` → `component` → `code`
 
 **输出格式**：
-- `mermaid`（默认）— 生成 Mermaid 图表代码，可在 GitHub/VS Code 渲染
-- `json` — 结构化数据，供程序化消费
-
-**容器边界检测**：自动扫描包管理器清单（Cargo.toml, package.json, pyproject.toml, build.zig.zon, Package.swift, settings.gradle.kts, CMakeLists.txt 等）精确划分容器边界，而非依赖目录猜测。
-
-### 示例用法
-
-```
-// 搜索 ExtractionOrchestrator 类
-使用 codegraph_search 查找 ExtractionOrchestrator
-
-// 深度探索 AST 解析流程
-使用 codegraph_explore 探索 "TreeSitterExtractor AST parse extract"
-
-// 分析修改影响
-使用 codegraph_impact 分析修改 extractFunction 的影响
-
-// 获取项目文件结构
-使用 codegraph_files 获取 src/extraction 目录结构
-
-// 了解系统全景和外部依赖
-使用 codegraph_architecture(view="context")
-
-// 了解部署单元和技术栈
-使用 codegraph_architecture(view="container")
-
-// 深入 mcp 模块的组件结构
-使用 codegraph_architecture(view="component", scope="src/mcp")
-
-// 查看 mcp 模块的类继承关系
-使用 codegraph_architecture(view="code", scope="src/mcp")
-
-// 追踪 handleSearch 的调用流程
-使用 codegraph_architecture(view="flow", entryPoint="handleSearch")
-
-// 查看 handleSearch 的组件间交互时序
-使用 codegraph_architecture(view="sequence", entryPoint="handleSearch")
-
-// 获取结构化 JSON 数据供程序消费
-使用 codegraph_architecture(view="container", format="json")
-```
+- `mermaid`（默认）— Mermaid 图表代码，AI agent 直接消费，可在 GitHub/VS Code 渲染
+- `ascii` — 终端友好文本图，人类直接阅读时使用（CLI 默认格式）
 
 ### 注意事项
 

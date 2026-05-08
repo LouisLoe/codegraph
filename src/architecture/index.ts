@@ -2,6 +2,7 @@ import type { C4Model, FlowModel, SequenceModel, ArchitectureOptions } from './t
 import { ArchitectureDetector } from './detector';
 import { Aggregator, AggregationContext } from './aggregator';
 import { renderMermaid } from './mermaid';
+import { renderAscii } from './ascii';
 
 export class ArchitectureBuilder {
   private detector: ArchitectureDetector;
@@ -57,9 +58,10 @@ export class ArchitectureBuilder {
 
 export function formatArchitectureOutput(
   model: C4Model | FlowModel | SequenceModel,
-  format: 'mermaid' | 'json'
+  format: 'mermaid' | 'json' | 'ascii'
 ): string {
   if (format === 'json') return JSON.stringify(model, null, 2);
+  if (format === 'ascii') return renderAscii(model);
   return renderMermaid(model);
 }
 
