@@ -283,6 +283,54 @@ export const tools: ToolDefinition[] = [
       },
     },
   },
+  {
+    name: 'codegraph_architecture',
+    description: `Generate C4 architecture views for understanding project structure at different abstraction levels.
+- 'context': System overview with external dependencies (Level 1)
+- 'container': Deployable units and their tech stack (Level 2)
+- 'component': Module-level structure within a scope directory (Level 3)
+- 'code': Class/interface diagrams with inheritance (Level 4)
+- 'flow': Call flow from an entry point
+- 'sequence': Interaction sequence between components
+
+For AI agents: Start with 'context' to understand the system, then drill into 'container' → 'component' → 'code'.`,
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        view: {
+          type: 'string',
+          description: 'Architecture view: context|container|component|code|flow|sequence',
+          enum: ['context', 'container', 'component', 'code', 'flow', 'sequence'],
+        },
+        format: {
+          type: 'string',
+          description: 'Output format: mermaid (diagram) or json (structured data)',
+          enum: ['mermaid', 'json'],
+          default: 'mermaid',
+        },
+        scope: {
+          type: 'string',
+          description: 'Module/directory path for component/code views (e.g., "src/mcp")',
+        },
+        entryPoint: {
+          type: 'string',
+          description: 'Entry point symbol name for flow/sequence views (e.g., "handleSearch")',
+        },
+        depth: {
+          type: 'number',
+          description: 'Traversal depth for flow/sequence views (default: 3)',
+          default: 3,
+        },
+        maxNodes: {
+          type: 'number',
+          description: 'Maximum elements in diagram (default: 50)',
+          default: 50,
+        },
+        projectPath: projectPathProperty,
+      },
+      required: ['view'],
+    },
+  },
 ];
 
 /**
@@ -427,6 +475,8 @@ export class ToolHandler {
           return await this.handleStatus(args);
         case 'codegraph_files':
           return await this.handleFiles(args);
+        case 'codegraph_architecture':
+          return await this.handleArchitecture(args);
         default:
           return this.errorResult(`Unknown tool: ${toolName}`);
       }
@@ -1042,6 +1092,40 @@ export class ToolHandler {
     }
 
     return this.textResult(this.truncateOutput(output));
+  }
+
+  private async handleArchitecture(args: Record<string, unknown>): Promise<ToolResult> {
+    const cg = this.getCodeGraph(args.projectPath as string | undefined);
+    const view = this.validateString(args.view, 'view');
+    const format = (args.format as 'mermaid' | 'json') || 'mermaid';
+    const scope = args.scope as string | undefined;
+    const entryPoint = args.entryPoint as string | undefined;
+    const depth = (args.depth as number) ?? 3;
+    const maxNodes = (args.maxNodes as number) ?? 50;
+
+    if (typeof view !== 'string') return view;
+
+    if (['component', 'code'].includes(view) && !scope) {
+      return this.errorResult("'scope' parameter is required for component and code views. Specify a directory path (e.g., 'src/mcp').");
+    }
+    if (['flow', 'sequence'].includes(view) && !entryPoint) {
+      return this.errorResult("'entryPoint' parameter is required for flow and sequence views. Specify a function/method name.");
+    }
+
+    try {
+      const result = cg.getArchitecture({
+        view: view as any,
+        format,
+        scope,
+        entryPoint,
+        depth,
+        maxNodes,
+      });
+
+      return this.textResult(result);
+    } catch (err) {
+      return this.errorResult(`Architecture generation failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /**

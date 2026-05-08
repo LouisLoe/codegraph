@@ -36,6 +36,7 @@
     "commander": "^14.0.2",
     "node-sqlite3-wasm": "^0.8.30",
     "picomatch": "^4.0.3",
+    "smol-toml": "^1.6.1",
     "tree-sitter-wasms": "^0.1.11",
     "web-tree-sitter": "^0.25.3"
   },

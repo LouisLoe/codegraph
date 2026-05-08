@@ -49,6 +49,8 @@ import { GraphTraverser, GraphQueryManager } from './graph';
 import { ContextBuilder, createContextBuilder } from './context';
 import { Mutex, FileLock } from './utils';
 import { FileWatcher, WatchOptions } from './sync';
+import { ArchitectureBuilder, formatArchitectureOutput, AggregationContext } from './architecture';
+import type { ArchitectureOptions } from './architecture';
 
 // Re-export types for consumers
 export * from './types';
@@ -135,6 +137,7 @@ export class CodeGraph {
   private graphManager: GraphQueryManager;
   private traverser: GraphTraverser;
   private contextBuilder: ContextBuilder;
+  private architectureBuilder: ArchitectureBuilder | null = null;
 
   // Mutex for preventing concurrent indexing operations (in-process)
   private indexMutex = new Mutex();
@@ -172,6 +175,33 @@ export class CodeGraph {
   // ===========================================================================
   // Lifecycle Methods
   // ===========================================================================
+
+  private getArchitectureBuilder(): ArchitectureBuilder {
+    if (!this.architectureBuilder) {
+      const ctx = this.createAggregationContext();
+      const frameworks = this.getDetectedFrameworks();
+      this.architectureBuilder = new ArchitectureBuilder(this.projectRoot, ctx, frameworks);
+    }
+    return this.architectureBuilder;
+  }
+
+  private createAggregationContext(): AggregationContext {
+    return {
+      getNodesByKind: (kind: string) => this.queries.getNodesByKind(kind as any),
+      getNodesInFile: (filePath: string) => this.queries.getNodesByFile(filePath),
+      getModuleStructure: () => this.graphManager.getModuleStructure(),
+      getFileDependencies: (filePath: string) => this.graphManager.getFileDependencies(filePath),
+      getFileDependents: (filePath: string) => this.graphManager.getFileDependents(filePath),
+      getExportedSymbols: (filePath: string) => this.graphManager.getExportedSymbols(filePath),
+      getAllFilePaths: () => this.queries.getAllFilePaths(),
+      getStats: () => this.queries.getStats(),
+      traverseBFS: (startId: string, options?: any) => this.traverser.traverseBFS(startId, options),
+      getTypeHierarchy: (nodeId: string) => this.traverser.getTypeHierarchy(nodeId),
+      getChildren: (nodeId: string) => this.traverser.getChildren(nodeId).map(n => ({ id: n.id, name: n.name, kind: n.kind, filePath: n.filePath, signature: n.signature })),
+      findRelevantContext: (query: string, options?: any) => this.contextBuilder.findRelevantContext(query, options),
+      getCode: (nodeId: string) => this.contextBuilder.getCode(nodeId),
+    };
+  }
 
   /**
    * Initialize a new CodeGraph project
@@ -860,6 +890,13 @@ export class CodeGraph {
    */
   findDeadCode(kinds?: Node['kind'][]): Node[] {
     return this.graphManager.findDeadCode(kinds);
+  }
+
+  getArchitecture(options: ArchitectureOptions): string {
+    const builder = this.getArchitectureBuilder();
+    const model = builder.build(options);
+    const format = options.format ?? 'mermaid';
+    return formatArchitectureOutput(model, format);
   }
 
   /**

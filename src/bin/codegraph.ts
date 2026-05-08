@@ -1251,6 +1251,54 @@ program
     await runInstaller();
   });
 
+program
+  .command('architecture')
+  .description('Generate C4 architecture diagrams')
+  .requiredOption('-v, --view <view>', 'View: context|container|component|code|flow|sequence')
+  .option('-s, --scope <path>', 'Module path for component/code views')
+  .option('-e, --entry-point <symbol>', 'Entry point for flow/sequence views')
+  .option('-d, --depth <number>', 'Traversal depth', '3')
+  .option('-n, --max-nodes <number>', 'Max elements in diagram', '50')
+  .option('-f, --format <format>', 'Output format: mermaid|json', 'mermaid')
+  .option('-p, --path <path>', 'Project path')
+  .action(async (options: {
+    view: string;
+    scope?: string;
+    entryPoint?: string;
+    depth?: string;
+    maxNodes?: string;
+    format?: string;
+    path?: string;
+  }) => {
+    const projectPath = resolveProjectPath(options.path);
+
+    try {
+      if (!isInitialized(projectPath)) {
+        error(`CodeGraph not initialized in ${projectPath}`);
+        process.exit(1);
+      }
+
+      const { default: CodeGraph } = await loadCodeGraph();
+      const cg = await CodeGraph.open(projectPath);
+
+      const result = cg.getArchitecture({
+        view: options.view as any,
+        format: (options.format as 'mermaid' | 'json') || 'mermaid',
+        scope: options.scope,
+        entryPoint: options.entryPoint,
+        depth: parseInt(options.depth || '3', 10),
+        maxNodes: parseInt(options.maxNodes || '50', 10),
+      });
+
+      console.log(result);
+
+      cg.destroy();
+    } catch (err) {
+      error(`Architecture generation failed: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+  });
+
 // Parse and run
 program.parse();
 

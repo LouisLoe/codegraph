@@ -91,6 +91,7 @@
 | `codegraph_node` | 获取符号详情 | 查看函数签名、文档、源码 |
 | `codegraph_files` | 获取项目结构 | 快速浏览文件树 |
 | `codegraph_status` | 检查索引状态 | 确认索引是否最新 |
+| `codegraph_architecture` | 生成 C4 架构图 | 理解项目架构、模块依赖、调用流程，交互时序 |
 
 ### 使用原则
 
@@ -98,6 +99,28 @@
 2. **搜索 → 探索** — 先用 `codegraph_search` 找到关键符号名，再用 `codegraph_explore` 深入理解
 3. **影响分析优先** — 修改前使用 `codegraph_impact` 评估影响，避免破坏其他模块
 4. **相信索引** — CodeGraph 返回的源码是完整的，不需要重复读取文件
+5. **架构理解用 C4 视图** — 先用 `codegraph_architecture(view="context")` 了解全局，再逐步深入
+
+### C4 架构图使用指南
+
+`codegraph_architecture` 工具基于 C4 模型，提供 6 种视图，帮助从宏观到微观理解项目：
+
+| 视图 | 参数 | 用途 | 适用场景 |
+|------|------|------|---------|
+| `context` | — | 系统全景 + 外部依赖 | 首次接触项目，了解系统边界 |
+| `container` | — | 部署单元 + 技术栈 | 理解有哪些可部署的服务/应用 |
+| `component` | `scope` | 模块内部架构 | 深入某个目录的组件结构 |
+| `code` | `scope` | 类/接口继承关系 | 理解类型系统的设计 |
+| `flow` | `entryPoint` | 调用链流程 | 追踪某个入口的执行路径 |
+| `sequence` | `entryPoint` | 组件间交互时序 | 理解模块间的调用时序 |
+
+**推荐探索路径**：`context` → `container` → `component` → `code`
+
+**输出格式**：
+- `mermaid`（默认）— 生成 Mermaid 图表代码，可在 GitHub/VS Code 渲染
+- `json` — 结构化数据，供程序化消费
+
+**容器边界检测**：自动扫描包管理器清单（Cargo.toml, package.json, pyproject.toml, build.zig.zon, Package.swift, settings.gradle.kts, CMakeLists.txt 等）精确划分容器边界，而非依赖目录猜测。
 
 ### 示例用法
 
@@ -113,10 +136,31 @@
 
 // 获取项目文件结构
 使用 codegraph_files 获取 src/extraction 目录结构
+
+// 了解系统全景和外部依赖
+使用 codegraph_architecture(view="context")
+
+// 了解部署单元和技术栈
+使用 codegraph_architecture(view="container")
+
+// 深入 mcp 模块的组件结构
+使用 codegraph_architecture(view="component", scope="src/mcp")
+
+// 查看 mcp 模块的类继承关系
+使用 codegraph_architecture(view="code", scope="src/mcp")
+
+// 追踪 handleSearch 的调用流程
+使用 codegraph_architecture(view="flow", entryPoint="handleSearch")
+
+// 查看 handleSearch 的组件间交互时序
+使用 codegraph_architecture(view="sequence", entryPoint="handleSearch")
+
+// 获取结构化 JSON 数据供程序消费
+使用 codegraph_architecture(view="container", format="json")
 ```
 
 ### 注意事项
 
 - CodeGraph 使用本地 SQLite 数据库，数据完全离线存储
 - 文件修改后需要重新索引（`codegraph sync` 自动检测）
-- 当前索引状态: 89 文件, 1,367 节点, 3,461 边（运行 `codegraph status` 查看最新）
+- 运行 `codegraph status` 查看最新索引状态

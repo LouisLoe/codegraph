@@ -105,8 +105,9 @@ All tests used Claude Opus 4.6 (1M context) with Claude Code v2.1.91. Each test 
 | **Smart Context Building** | One tool call returns entry points, related symbols, and code snippets — no expensive exploration agents |
 | **Full-Text Search** | Find code by name instantly across your entire codebase, powered by FTS5 |
 | **Impact Analysis** | Trace callers, callees, and the full impact radius of any symbol before making changes |
+| **C4 Architecture Diagrams** | Generate system context, container, component, class, flow, and sequence diagrams from your code graph — Mermaid + JSON output |
 | **Always Fresh** | File watcher uses native OS events (FSEvents/inotify/ReadDirectoryChangesW) with debounced auto-sync — the graph stays current as you code, zero config |
-| **19+ Languages** | TypeScript, JavaScript, Python, Go, Rust, Java, C#, PHP, Ruby, C, C++, Swift, Kotlin, Dart, Svelte, Liquid, Pascal/Delphi |
+| **21+ Languages** | TypeScript, JavaScript, Python, Go, Rust, Java, C#, PHP, Ruby, C, C++, Swift, Kotlin, Dart, Svelte, Liquid, Pascal/Delphi, Zig, Objective-C |
 | **100% Local** | No data leaves your machine. No API keys. No external services. SQLite database only |
 
 ---
@@ -172,7 +173,8 @@ npm install -g @colbymchenry/codegraph
       "mcp__codegraph__codegraph_impact",
       "mcp__codegraph__codegraph_node",
       "mcp__codegraph__codegraph_status",
-      "mcp__codegraph__codegraph_files"
+      "mcp__codegraph__codegraph_files",
+      "mcp__codegraph__codegraph_architecture"
     ]
   }
 }
@@ -211,6 +213,7 @@ CodeGraph builds a semantic knowledge graph of codebases for faster, smarter cod
 | `codegraph_callers` / `codegraph_callees` | Trace call flow |
 | `codegraph_impact` | Check what's affected before editing |
 | `codegraph_node` | Get a single symbol's details |
+| `codegraph_architecture` | Understand project structure at different levels |
 
 ### If `.codegraph/` does NOT exist
 
@@ -246,6 +249,11 @@ At the start of a session, ask the user if they'd like to initialize CodeGraph:
 │  │  "auth"     │  │  "login()"  │  │  for task   │               │
 │  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘               │
 │         │                │                │                       │
+│  ┌─────────────┐         │                │                       │
+│  │ Architecture│         │                │                       │
+│  │  C4 views   │         │                │                       │
+│  └──────┬──────┘         │                │                       │
+│         │                │                │                       │
 │         └────────────────┼────────────────┘                       │
 │                          ▼                                        │
 │              ┌───────────────────────┐                            │
@@ -263,7 +271,9 @@ At the start of a session, ask the user if they'd like to initialize CodeGraph:
 
 3. **Resolution** — After extraction, references are resolved: function calls → definitions, imports → source files, class inheritance, and framework-specific patterns.
 
-4. **Auto-Sync** — The MCP server watches your project using native OS file events. Changes are debounced (2-second quiet window), filtered to source files only, and incrementally synced. The graph stays fresh as you code — no configuration needed.
+4. **Architecture Detection** — Package manifests (Cargo.toml, package.json, pyproject.toml, build.zig.zon, etc.) are scanned to detect project structure, monorepo boundaries, and container roles. Results feed into C4 architecture views.
+
+5. **Auto-Sync** — The MCP server watches your project using native OS file events. Changes are debounced (2-second quiet window), filtered to source files only, and incrementally synced. The graph stays fresh as you code — no configuration needed.
 
 ---
 
@@ -280,9 +290,36 @@ codegraph status [path]           # Show statistics
 codegraph query <search>          # Search symbols (--kind, --limit, --json)
 codegraph files [path]            # Show file structure (--format, --filter, --max-depth, --json)
 codegraph context <task>          # Build context for AI (--format, --max-nodes)
+codegraph architecture            # Generate C4 architecture diagrams
 codegraph affected [files...]     # Find test files affected by changes (see below)
 codegraph serve --mcp             # Start MCP server
 ```
+
+### `codegraph architecture`
+
+Generates C4 architecture views as Mermaid diagrams or JSON. Understand your project at different abstraction levels.
+
+```bash
+codegraph architecture --view context                                    # System overview + external dependencies
+codegraph architecture --view container                                  # Deployable units + tech stack
+codegraph architecture --view component --scope src/mcp                  # Module-level structure
+codegraph architecture --view code --scope src/mcp                       # Class/interface diagrams
+codegraph architecture --view flow --entry-point handleSearch            # Call flow from entry point
+codegraph architecture --view sequence --entry-point handleSearch        # Component interaction sequence
+codegraph architecture --view container --format json                    # JSON structured output
+```
+
+| Option | Description | Default |
+|--------|-------------|---------|
+| `-v, --view <type>` | View type: context, container, component, code, flow, sequence | (required) |
+| `-s, --scope <path>` | Module path (required for component/code) | — |
+| `-e, --entry-point <symbol>` | Entry symbol name (required for flow/sequence) | — |
+| `-d, --depth <n>` | Traversal depth for flow/sequence | `3` |
+| `-n, --max-nodes <n>` | Max elements in diagram | `50` |
+| `-f, --format <fmt>` | Output format: mermaid, json | `mermaid` |
+| `-p, --path <path>` | Project path | current directory |
+
+**Recommended exploration path**: `context` → `container` → `component` → `code`
 
 ### `codegraph affected`
 
@@ -322,12 +359,53 @@ When running as an MCP server, CodeGraph exposes these tools to Claude Code:
 |------|---------|
 | `codegraph_search` | Find symbols by name across the codebase |
 | `codegraph_context` | Build relevant code context for a task |
+| `codegraph_explore` | Deep multi-file exploration with source code in a single call |
 | `codegraph_callers` | Find what calls a function |
 | `codegraph_callees` | Find what a function calls |
 | `codegraph_impact` | Analyze what code is affected by changing a symbol |
 | `codegraph_node` | Get details about a specific symbol (optionally with source code) |
 | `codegraph_files` | Get indexed file structure (faster than filesystem scanning) |
 | `codegraph_status` | Check index health and statistics |
+| `codegraph_architecture` | Generate C4 architecture diagrams (context, container, component, code, flow, sequence) |
+
+### `codegraph_architecture`
+
+Generate C4 architecture views for understanding project structure at different abstraction levels. Uses package manifest detection (Cargo.toml, package.json, pyproject.toml, build.zig.zon, etc.) to precisely identify container boundaries.
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `view` | Yes | `context` \| `container` \| `component` \| `code` \| `flow` \| `sequence` |
+| `format` | No | `mermaid` (default) or `json` |
+| `scope` | For component/code | Directory path (e.g., `"src/mcp"`) |
+| `entryPoint` | For flow/sequence | Function/method name (e.g., `"handleSearch"`) |
+| `depth` | No | Traversal depth for flow/sequence (default: 3) |
+| `maxNodes` | No | Max elements in diagram (default: 50) |
+| `projectPath` | No | Path to a different indexed project |
+
+**C4 View Levels:**
+
+| View | C4 Level | What It Shows | Mermaid Type |
+|------|----------|---------------|--------------|
+| `context` | Level 1 | System + external dependencies + users | `flowchart LR` |
+| `container` | Level 2 | Deployable units, tech stack, databases | `flowchart TB` |
+| `component` | Level 3 | Module structure, public APIs, dependencies | `flowchart TB` |
+| `code` | Level 4 | Class/interface inheritance, members | `classDiagram` |
+| `flow` | Supplementary | Call chain from an entry point | `flowchart TD` |
+| `sequence` | Supplementary | Component interaction timeline | `sequenceDiagram` |
+
+**Example Mermaid output (container view):**
+
+```mermaid
+flowchart TB
+  subgraph My System
+    API[API Server<br/>TypeScript/Express]
+    Worker[Background Worker<br/>TypeScript/Bull]
+    DB[(PostgreSQL)]
+  end
+  API --> Worker
+  API --> DB
+  Worker --> DB
+```
 
 ---
 
@@ -347,6 +425,15 @@ const results = cg.searchNodes('UserService');
 const callers = cg.getCallers(results[0].node.id);
 const context = await cg.buildContext('fix login bug', { maxNodes: 20, includeCode: true, format: 'markdown' });
 const impact = cg.getImpactRadius(results[0].node.id, 2);
+
+// C4 Architecture diagrams
+const contextView = cg.getArchitecture({ view: 'context' });          // Mermaid string
+const containerView = cg.getArchitecture({ view: 'container' });
+const componentView = cg.getArchitecture({ view: 'component', scope: 'src/mcp' });
+const codeView = cg.getArchitecture({ view: 'code', scope: 'src/mcp' });
+const flowView = cg.getArchitecture({ view: 'flow', entryPoint: 'handleSearch' });
+const sequenceView = cg.getArchitecture({ view: 'sequence', entryPoint: 'handleSearch', depth: 5 });
+const jsonView = cg.getArchitecture({ view: 'container', format: 'json' });  // JSON string
 
 cg.watch();   // auto-sync on file changes
 cg.unwatch(); // stop watching
@@ -398,6 +485,8 @@ The `.codegraph/config.json` file controls indexing:
 | Swift | `.swift` | Full support |
 | Kotlin | `.kt`, `.kts` | Full support |
 | Dart | `.dart` | Full support |
+| Zig | `.zig` | Full support |
+| Objective-C | `.m`, `.mm` | Full support |
 | Svelte | `.svelte` | Full support (script extraction, Svelte 5 runes, SvelteKit routes) |
 | Liquid | `.liquid` | Full support |
 | Pascal / Delphi | `.pas`, `.dpr`, `.dpk`, `.lpr` | Full support (classes, records, interfaces, enums, DFM/FMX form files) |
