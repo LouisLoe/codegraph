@@ -1128,5 +1128,6 @@ export function createContextBuilder(
   return new ContextBuilder(projectRoot, queries, traverser);
 }
 
-// Re-export formatter
 export { formatContextAsMarkdown, formatContextAsJson } from './formatter';
+export { exploreCodebase } from './explore';
+export type { ExploreOptions } from './explore';

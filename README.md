@@ -87,9 +87,9 @@ All tests used Claude Opus 4.6 (1M context) with Claude Code v2.1.91. Each test 
 | Swift Compiler (Swift/C++) | 37 | 99.1k | 2m 8s | ~20 |
 
 **Key observations:**
-- With CodeGraph, the agent **never fell back to reading files** — it trusted the codegraph_explore results completely
+- With CodeGraph, the agent **never fell back to reading files** — it trusted the codegraph explore results completely
 - Without CodeGraph, agents spent most of their time on discovery (find, ls, grep) before they could even start reading relevant code
-- The Java codebase needed only **1 codegraph_explore call** to answer the entire question
+- The Java codebase needed only **1 codegraph explore call** to answer the entire question
 - Cross-language queries (Python+Rust) worked seamlessly — CodeGraph's graph traversal found connections across language boundaries
 - The Swift benchmark (Alamofire) traced a **9-step call chain** from `Session.request()` to `URLSession.dataTask()` — CodeGraph's graph traversal at depth 3 captured the full chain in one explore call
 - The **Swift Compiler** benchmark is the largest codebase tested (**25,874 files, 272,898 nodes**) — CodeGraph indexed it in under 4 minutes and the agent answered a complex cross-cutting question with **6 explore calls and zero file reads** in 35 seconds
@@ -121,24 +121,32 @@ npx @colbymchenry/codegraph
 ```
 
 The installer will:
-- Prompt to install `codegraph` globally (needed for the MCP server)
-- Configure the MCP server in `~/.claude.json`
+- Prompt to install `codegraph` globally
+- Configure the MCP server in `~/.claude.json` (optional, CLI is the primary interface)
 - Set up auto-allow permissions for CodeGraph tools
 - Add global instructions to `~/.claude/CLAUDE.md`
 - Optionally initialize your current project
 
-### 2. Restart Claude Code
-
-Restart Claude Code for the MCP server to load.
-
-### 3. Initialize Projects
+### 2. Initialize Projects
 
 ```bash
 cd your-project
 codegraph init -i
 ```
 
-That's it! Claude Code will use CodeGraph tools automatically when a `.codegraph/` directory exists.
+That's it! Use `codegraph` CLI commands directly — no server restart needed. Code changes take effect after `npm run build`.
+
+<details>
+<summary><strong>CLI-First vs MCP</strong></summary>
+
+CodeGraph is **CLI-first**: agents call `codegraph` commands via Bash, which is more token-efficient than MCP tool calls. `npm run build` makes changes take effect immediately — no server restart.
+
+MCP mode is still available for tools that prefer it:
+```bash
+codegraph serve --mcp   # Start MCP server (optional)
+```
+
+</details>
 
 <details>
 <summary><strong>Manual Setup (Alternative)</strong></summary>
@@ -148,7 +156,7 @@ That's it! Claude Code will use CodeGraph tools automatically when a `.codegraph
 npm install -g @colbymchenry/codegraph
 ```
 
-**Add to `~/.claude.json`:**
+**Add to `~/.claude.json` (optional, for MCP mode):**
 ```json
 {
   "mcpServers": {
@@ -157,25 +165,6 @@ npm install -g @colbymchenry/codegraph
       "command": "codegraph",
       "args": ["serve", "--mcp"]
     }
-  }
-}
-```
-
-**Add to `~/.claude/settings.json` (optional, for auto-allow):**
-```json
-{
-  "permissions": {
-    "allow": [
-      "mcp__codegraph__codegraph_search",
-      "mcp__codegraph__codegraph_context",
-      "mcp__codegraph__codegraph_callers",
-      "mcp__codegraph__codegraph_callees",
-      "mcp__codegraph__codegraph_impact",
-      "mcp__codegraph__codegraph_node",
-      "mcp__codegraph__codegraph_status",
-      "mcp__codegraph__codegraph_files",
-      "mcp__codegraph__codegraph_architecture"
-    ]
   }
 }
 ```
@@ -194,26 +183,28 @@ CodeGraph builds a semantic knowledge graph of codebases for faster, smarter cod
 
 ### If `.codegraph/` exists in the project
 
-**NEVER call `codegraph_explore` or `codegraph_context` directly in the main session.** These tools return large amounts of source code that fills up main session context. Instead, ALWAYS spawn an Explore agent for any exploration question (e.g., "how does X work?", "explain the Y system", "where is Z implemented?").
+CodeGraph is CLI-first — agents call `codegraph` commands via Bash, which is more token-efficient than MCP tool calls.
+
+**NEVER call `codegraph explore` or `codegraph context` directly in the main session.** These commands return large amounts of source code that fills up main session context. Instead, ALWAYS spawn an Explore agent for any exploration question.
 
 **When spawning Explore agents**, include this instruction in the prompt:
 
-> This project has CodeGraph initialized (.codegraph/ exists). Use `codegraph_explore` as your PRIMARY tool — it returns full source code sections from all relevant files in one call.
+> This project has CodeGraph initialized (.codegraph/ exists). Use `codegraph explore` as your PRIMARY command — it returns full source code sections from all relevant files in one call.
 >
 > **Rules:**
-> 1. Follow the explore call budget in the `codegraph_explore` tool description — it scales automatically based on project size.
-> 2. Do NOT re-read files that codegraph_explore already returned source code for. The source sections are complete and authoritative.
+> 1. Follow the explore call budget shown in the output — it scales automatically based on project size.
+> 2. Do NOT re-read files that codegraph explore already returned source code for. The source sections are complete and authoritative.
 > 3. Only fall back to grep/glob/read for files listed under "Additional relevant files" if you need more detail, or if codegraph returned no results.
 
-**The main session may only use these lightweight tools directly** (for targeted lookups before making edits, not for exploration):
+**The main session may only use these lightweight commands directly** (for targeted lookups before making edits, not for exploration):
 
-| Tool | Use For |
-|------|---------|
-| `codegraph_search` | Find symbols by name |
-| `codegraph_callers` / `codegraph_callees` | Trace call flow |
-| `codegraph_impact` | Check what's affected before editing |
-| `codegraph_node` | Get a single symbol's details |
-| `codegraph_architecture` | Understand project structure at different levels |
+| Command | Use For |
+|---------|---------|
+| `codegraph query` | Find symbols by name |
+| `codegraph callers` / `codegraph callees` | Trace call flow |
+| `codegraph impact` | Check what's affected before editing |
+| `codegraph node` | Get a single symbol's details |
+| `codegraph architecture` | Understand project structure at different levels |
 
 ### If `.codegraph/` does NOT exist
 
@@ -230,7 +221,7 @@ At the start of a session, ask the user if they'd like to initialize CodeGraph:
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                        Claude Code                               │
+│                        AI Agent                                  │
 │                                                                  │
 │  "Implement user authentication"                                 │
 │           │                                                      │
@@ -243,14 +234,14 @@ At the start of a session, ask the user if they'd like to initialize CodeGraph:
             │                        │
             ▼                        ▼
 ┌───────────────────────────────────────────────────────────────────┐
-│                     CodeGraph MCP Server                          │
+│                     CodeGraph CLI                                  │
 │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐               │
-│  │   Search    │  │   Callers   │  │   Context   │               │
+│  │   query     │  │   callers   │  │   explore   │               │
 │  │  "auth"     │  │  "login()"  │  │  for task   │               │
 │  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘               │
 │         │                │                │                       │
 │  ┌─────────────┐         │                │                       │
-│  │ Architecture│         │                │                       │
+│  │ architecture│         │                │                       │
 │  │  C4 views   │         │                │                       │
 │  └──────┬──────┘         │                │                       │
 │         │                │                │                       │
@@ -273,7 +264,7 @@ At the start of a session, ask the user if they'd like to initialize CodeGraph:
 
 4. **Architecture Detection** — Package manifests (Cargo.toml, package.json, pyproject.toml, build.zig.zon, etc.) are scanned to detect project structure, monorepo boundaries, and container roles. Results feed into C4 architecture views.
 
-5. **Auto-Sync** — The MCP server watches your project using native OS file events. Changes are debounced (2-second quiet window), filtered to source files only, and incrementally synced. The graph stays fresh as you code — no configuration needed.
+5. **Auto-Sync** — The MCP server watches your project using native OS file events. Changes are debounced (2-second quiet window), filtered to source files only, and incrementally synced. For CLI usage, run `codegraph sync` after code changes to update the index.
 
 ---
 
@@ -290,9 +281,14 @@ codegraph status [path]           # Show statistics
 codegraph query <search>          # Search symbols (--kind, --limit, --json)
 codegraph files [path]            # Show file structure (--format, --filter, --max-depth, --json)
 codegraph context <task>          # Build context for AI (--format, --max-nodes)
+codegraph explore <query>         # Deep exploration with grouped source code (--max-files)
+codegraph node <symbol>           # Get symbol details (--code for source, --json)
+codegraph callers <symbol>        # Find callers (--depth, --limit, --json)
+codegraph callees <symbol>        # Find callees (--depth, --limit, --json)
+codegraph impact <symbol>         # Analyze change impact radius (--depth, --json)
 codegraph architecture            # Generate C4 architecture diagrams
 codegraph affected [files...]     # Find test files affected by changes (see below)
-codegraph serve --mcp             # Start MCP server
+codegraph serve --mcp             # Start MCP server (optional)
 ```
 
 ### `codegraph architecture`
@@ -316,7 +312,7 @@ codegraph architecture --view container --format json                    # JSON 
 | `-e, --entry-point <symbol>` | Entry symbol name (required for flow/sequence) | — |
 | `-d, --depth <n>` | Traversal depth for flow/sequence | `3` |
 | `-n, --max-nodes <n>` | Max elements in diagram | `50` |
-| `-f, --format <fmt>` | Output format: mermaid, json | `mermaid` |
+| `-f, --format <fmt>` | Output format: ascii, mermaid, json | `ascii` |
 | `-p, --path <path>` | Project path | current directory |
 
 **Recommended exploration path**: `context` → `container` → `component` → `code`
@@ -351,9 +347,9 @@ fi
 
 ---
 
-## MCP Tools
+## MCP Tools (Optional)
 
-When running as an MCP server, CodeGraph exposes these tools to Claude Code:
+When running as an MCP server (`codegraph serve --mcp`), CodeGraph exposes these tools. **CLI commands are preferred** — they're more token-efficient and require no server process.
 
 | Tool | Purpose |
 |------|---------|
@@ -497,9 +493,9 @@ The `.codegraph/config.json` file controls indexing:
 
 **Indexing is slow** — Check that `node_modules` and other large directories are excluded. Use `--quiet` to reduce output overhead.
 
-**MCP server not connecting** — Ensure the project is initialized/indexed, verify the path in your MCP config, and check that `codegraph serve --mcp` works from the command line.
+**MCP server not connecting** — Ensure the project is initialized/indexed, verify the path in your MCP config, and check that `codegraph serve --mcp` works from the command line. Note: CLI commands (`codegraph query`, `codegraph explore`, etc.) work without the MCP server.
 
-**Missing symbols** — The MCP server auto-syncs on save (wait a couple seconds). Run `codegraph sync` manually if needed. Check that the file's language is supported and isn't excluded by config patterns.
+**Missing symbols** — Run `codegraph sync` to update the index after file changes. The MCP server also auto-syncs on save if running. Check that the file's language is supported and isn't excluded by config patterns.
 
 ## License
 

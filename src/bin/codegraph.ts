@@ -15,6 +15,11 @@
  *   codegraph query <search>     Search for symbols
  *   codegraph files [options]    Show project file structure
  *   codegraph context <task>     Build context for a task
+ *   codegraph node <symbol>      Get symbol details
+ *   codegraph callers <symbol>   Find callers of a symbol
+ *   codegraph callees <symbol>   Find what a symbol calls
+ *   codegraph impact <symbol>    Analyze change impact
+ *   codegraph explore <query>    Deep exploration with source code
  *   codegraph affected [files]   Find test files affected by changes
  */
 
@@ -1295,6 +1300,312 @@ program
       cg.destroy();
     } catch (err) {
       error(`Architecture generation failed: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+  });
+
+/**
+ * codegraph node <symbol>
+ */
+program
+  .command('node <symbol>')
+  .description('Get details for a symbol')
+  .option('-p, --path <path>', 'Project path')
+  .option('-c, --code', 'Include source code')
+  .option('-j, --json', 'Output as JSON')
+  .action(async (symbol: string, options: { path?: string; code?: boolean; json?: boolean }) => {
+    const projectPath = resolveProjectPath(options.path);
+
+    try {
+      if (!isInitialized(projectPath)) {
+        error(`CodeGraph not initialized in ${projectPath}`);
+        process.exit(1);
+      }
+
+      const { default: CodeGraph } = await loadCodeGraph();
+      const cg = await CodeGraph.open(projectPath);
+      const { findSymbol } = await import('../search/symbol-resolver');
+
+      const match = findSymbol(cg, symbol);
+      if (!match) {
+        error(`Symbol "${symbol}" not found`);
+        process.exit(1);
+      }
+
+      const node = match.node;
+      let code: string | null = null;
+      if (options.code) {
+        code = await cg.getCode(node.id);
+      }
+
+      if (options.json) {
+        const output: Record<string, unknown> = {
+          name: node.name,
+          kind: node.kind,
+          filePath: node.filePath,
+          startLine: node.startLine,
+          endLine: node.endLine,
+          signature: node.signature,
+          language: node.language,
+        };
+        if (code) output.code = code;
+        console.log(JSON.stringify(output, null, 2));
+      } else {
+        console.log(chalk.bold(`\n${node.name}`) + chalk.dim(` (${node.kind})`));
+        console.log(chalk.dim(`  ${node.filePath}:${node.startLine}`));
+        if (node.signature) console.log(chalk.cyan(`  ${node.signature}`));
+        if (code) {
+          console.log();
+          console.log(chalk.dim('```' + node.language));
+          console.log(code);
+          console.log(chalk.dim('```'));
+        }
+        if (match.note) console.log(match.note);
+      }
+
+      cg.destroy();
+    } catch (err) {
+      error(`Failed: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+  });
+
+/**
+ * codegraph callers <symbol>
+ */
+program
+  .command('callers <symbol>')
+  .description('Find callers of a symbol')
+  .option('-p, --path <path>', 'Project path')
+  .option('-d, --depth <number>', 'Max traversal depth', '1')
+  .option('-l, --limit <number>', 'Maximum results', '20')
+  .option('-j, --json', 'Output as JSON')
+  .action(async (symbol: string, options: { path?: string; depth?: string; limit?: string; json?: boolean }) => {
+    const projectPath = resolveProjectPath(options.path);
+
+    try {
+      if (!isInitialized(projectPath)) {
+        error(`CodeGraph not initialized in ${projectPath}`);
+        process.exit(1);
+      }
+
+      const { default: CodeGraph } = await loadCodeGraph();
+      const cg = await CodeGraph.open(projectPath);
+      const { findAllSymbols } = await import('../search/symbol-resolver');
+
+      const allMatches = findAllSymbols(cg, symbol);
+      if (allMatches.nodes.length === 0) {
+        error(`Symbol "${symbol}" not found`);
+        process.exit(1);
+      }
+
+      const depth = parseInt(options.depth || '1', 10);
+      const limit = parseInt(options.limit || '20', 10);
+      const seen = new Set<string>();
+      const callers: Array<{ name: string; kind: string; filePath: string; startLine: number }> = [];
+
+      for (const node of allMatches.nodes) {
+        for (const c of cg.getCallers(node.id, depth)) {
+          if (!seen.has(c.node.id)) {
+            seen.add(c.node.id);
+            callers.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine });
+          }
+        }
+      }
+
+      if (options.json) {
+        console.log(JSON.stringify(callers.slice(0, limit), null, 2));
+      } else {
+        if (callers.length === 0) {
+          info(`No callers found for "${symbol}"`);
+        } else {
+          console.log(chalk.bold(`\nCallers of ${symbol} (${callers.length}):\n`));
+          for (const c of callers.slice(0, limit)) {
+            console.log(chalk.cyan(c.kind.padEnd(12)) + chalk.white(c.name) + ' ' + chalk.dim(`${c.filePath}:${c.startLine}`));
+          }
+        }
+        if (allMatches.note) console.log(allMatches.note);
+      }
+
+      cg.destroy();
+    } catch (err) {
+      error(`Failed: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+  });
+
+/**
+ * codegraph callees <symbol>
+ */
+program
+  .command('callees <symbol>')
+  .description('Find what a symbol calls')
+  .option('-p, --path <path>', 'Project path')
+  .option('-d, --depth <number>', 'Max traversal depth', '1')
+  .option('-l, --limit <number>', 'Maximum results', '20')
+  .option('-j, --json', 'Output as JSON')
+  .action(async (symbol: string, options: { path?: string; depth?: string; limit?: string; json?: boolean }) => {
+    const projectPath = resolveProjectPath(options.path);
+
+    try {
+      if (!isInitialized(projectPath)) {
+        error(`CodeGraph not initialized in ${projectPath}`);
+        process.exit(1);
+      }
+
+      const { default: CodeGraph } = await loadCodeGraph();
+      const cg = await CodeGraph.open(projectPath);
+      const { findAllSymbols } = await import('../search/symbol-resolver');
+
+      const allMatches = findAllSymbols(cg, symbol);
+      if (allMatches.nodes.length === 0) {
+        error(`Symbol "${symbol}" not found`);
+        process.exit(1);
+      }
+
+      const depth = parseInt(options.depth || '1', 10);
+      const limit = parseInt(options.limit || '20', 10);
+      const seen = new Set<string>();
+      const callees: Array<{ name: string; kind: string; filePath: string; startLine: number }> = [];
+
+      for (const node of allMatches.nodes) {
+        for (const c of cg.getCallees(node.id, depth)) {
+          if (!seen.has(c.node.id)) {
+            seen.add(c.node.id);
+            callees.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine });
+          }
+        }
+      }
+
+      if (options.json) {
+        console.log(JSON.stringify(callees.slice(0, limit), null, 2));
+      } else {
+        if (callees.length === 0) {
+          info(`No callees found for "${symbol}"`);
+        } else {
+          console.log(chalk.bold(`\nCallees of ${symbol} (${callees.length}):\n`));
+          for (const c of callees.slice(0, limit)) {
+            console.log(chalk.cyan(c.kind.padEnd(12)) + chalk.white(c.name) + ' ' + chalk.dim(`${c.filePath}:${c.startLine}`));
+          }
+        }
+        if (allMatches.note) console.log(allMatches.note);
+      }
+
+      cg.destroy();
+    } catch (err) {
+      error(`Failed: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+  });
+
+/**
+ * codegraph impact <symbol>
+ */
+program
+  .command('impact <symbol>')
+  .description('Analyze change impact radius')
+  .option('-p, --path <path>', 'Project path')
+  .option('-d, --depth <number>', 'Max traversal depth', '3')
+  .option('-j, --json', 'Output as JSON')
+  .action(async (symbol: string, options: { path?: string; depth?: string; json?: boolean }) => {
+    const projectPath = resolveProjectPath(options.path);
+
+    try {
+      if (!isInitialized(projectPath)) {
+        error(`CodeGraph not initialized in ${projectPath}`);
+        process.exit(1);
+      }
+
+      const { default: CodeGraph } = await loadCodeGraph();
+      const cg = await CodeGraph.open(projectPath);
+      const { findAllSymbols } = await import('../search/symbol-resolver');
+
+      const allMatches = findAllSymbols(cg, symbol);
+      if (allMatches.nodes.length === 0) {
+        error(`Symbol "${symbol}" not found`);
+        process.exit(1);
+      }
+
+      const depth = parseInt(options.depth || '3', 10);
+      const mergedNodes = new Map<string, { name: string; kind: string; filePath: string; startLine: number }>();
+      const mergedEdges: Array<{ source: string; target: string; kind: string }> = [];
+      const seenEdges = new Set<string>();
+
+      for (const node of allMatches.nodes) {
+        const impact = cg.getImpactRadius(node.id, depth);
+        for (const [id, n] of impact.nodes) {
+          if (!mergedNodes.has(id)) {
+            mergedNodes.set(id, { name: n.name, kind: n.kind, filePath: n.filePath, startLine: n.startLine });
+          }
+        }
+        for (const e of impact.edges) {
+          const key = `${e.source}->${e.target}:${e.kind}`;
+          if (!seenEdges.has(key)) {
+            seenEdges.add(key);
+            mergedEdges.push({ source: e.source, target: e.target, kind: e.kind });
+          }
+        }
+      }
+
+      if (options.json) {
+        console.log(JSON.stringify({
+          roots: allMatches.nodes.map(n => n.id),
+          affectedNodes: Array.from(mergedNodes.values()),
+          edges: mergedEdges,
+        }, null, 2));
+      } else {
+        console.log(chalk.bold(`\nImpact: "${symbol}" affects ${mergedNodes.size} symbols\n`));
+        const byFile = new Map<string, Array<{ name: string; kind: string; startLine: number }>>();
+        for (const node of mergedNodes.values()) {
+          const existing = byFile.get(node.filePath) || [];
+          existing.push(node);
+          byFile.set(node.filePath, existing);
+        }
+        for (const [file, nodes] of byFile) {
+          console.log(chalk.bold(file + ':'));
+          const nodeList = nodes.map(n => `${n.name}:${n.startLine}`).join(', ');
+          console.log(`  ${nodeList}`);
+          console.log();
+        }
+        if (allMatches.note) console.log(allMatches.note);
+      }
+
+      cg.destroy();
+    } catch (err) {
+      error(`Failed: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+  });
+
+/**
+ * codegraph explore <query>
+ */
+program
+  .command('explore <query>')
+  .description('Deep exploration with grouped source code')
+  .option('-p, --path <path>', 'Project path')
+  .option('-n, --max-files <number>', 'Maximum files to include', '50')
+  .action(async (query: string, options: { path?: string; maxFiles?: string }) => {
+    const projectPath = resolveProjectPath(options.path);
+
+    try {
+      if (!isInitialized(projectPath)) {
+        error(`CodeGraph not initialized in ${projectPath}`);
+        process.exit(1);
+      }
+
+      const { default: CodeGraph } = await loadCodeGraph();
+      const cg = await CodeGraph.open(projectPath);
+      const { exploreCodebase } = await import('../context/explore');
+
+      const maxFiles = parseInt(options.maxFiles || '50', 10);
+      const result = await exploreCodebase(cg, query, { maxFiles });
+
+      console.log(result);
+
+      cg.destroy();
+    } catch (err) {
+      error(`Explore failed: ${err instanceof Error ? err.message : String(err)}`);
       process.exit(1);
     }
   });

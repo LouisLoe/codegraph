@@ -3,11 +3,12 @@
 ## 全局架构图
 
 ```
-                          ┌─────────────────────────────────────────────────┐
-                          │                 CLI (Commander.js)              │
-                          │  init | index | sync | status | query | context │
-                          │  architecture | serve --mcp | install          │
-                          └──────────────────┬──────────────────────────────┘
+                           ┌──────────────────────────────────────────────────────────────┐
+                           │                    CLI (Commander.js)                         │
+                           │  init | index | sync | status | query | context | explore   │
+                           │  node | callers | callees | impact | architecture            │
+                           │  affected | serve --mcp | install                            │
+                           └──────────────────┬───────────────────────────────────────────┘
                                              │
                           ┌──────────────────┴──────────────────────────────┐
                           │            CodeGraph (Public API)               │
@@ -82,6 +83,8 @@
 - JSON-RPC over stdio
 - 跨项目查询支持
 - 自动 sync (file watcher)
+- **CLI 优先**：MCP 作为辅助接口，CLI 是主要使用方式
+- explore/callers/callees/impact/node 逻辑已提取为共享模块
 
 ### 7. Database (`src/db/`)
 - SQLite + WAL + FTS5
@@ -96,3 +99,5 @@
 4. Git-aware sync — 用 git status 做增量更新
 5. C4 模型 + 包管理器优先检测 — 精确划分容器边界
 6. 独立 architecture/types.ts — 不侵入现有类型系统
+7. CLI 优先策略 — explore/callers/callees/impact/node 逻辑提取为共享模块，CLI 和 MCP 共用
+8. 共享模块: src/search/symbol-resolver.ts (findSymbol/findAllSymbols), src/context/explore.ts (exploreCodebase)

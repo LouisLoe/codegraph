@@ -501,11 +501,10 @@ describe('MCP Tool Improvements', () => {
     expect(typeof ToolHandler).toBe('function');
   });
 
-  it.skipIf(!HAS_SQLITE)('should have findSymbol and truncateOutput as private methods', async () => {
-    const { ToolHandler } = await import('../src/mcp/tools');
-    const proto = ToolHandler.prototype;
-    expect(typeof (proto as any).findSymbol).toBe('function');
-    expect(typeof (proto as any).truncateOutput).toBe('function');
+  it.skipIf(!HAS_SQLITE)('should export shared findSymbol and findAllSymbols functions', async () => {
+    const { findSymbol, findAllSymbols } = await import('../src/search/symbol-resolver');
+    expect(typeof findSymbol).toBe('function');
+    expect(typeof findAllSymbols).toBe('function');
   });
 
   it.skipIf(!HAS_SQLITE)('should truncate output exceeding MAX_OUTPUT_LENGTH', async () => {
@@ -549,7 +548,7 @@ describe('MCP Tool Improvements', () => {
 
   describe('findSymbol disambiguation', () => {
     it.skipIf(!HAS_SQLITE)('should prefer exact name matches', async () => {
-      const { ToolHandler } = await import('../src/mcp/tools');
+      const { findSymbol } = await import('../src/search/symbol-resolver');
       const CodeGraph = (await import('../src/index')).default;
 
       const tmpDir = createTempDir();
@@ -566,29 +565,23 @@ export function getValueFromCache(): number { return 2; }
       });
       await cg.indexAll();
 
-      const handler = new ToolHandler(cg);
-      const findSymbol = (handler as any).findSymbol.bind(handler);
-
       const match = findSymbol(cg, 'getValue');
       expect(match).not.toBeNull();
-      expect(match.node.name).toBe('getValue');
-      // Should not have a disambiguation note for single exact match
-      expect(match.note).toBe('');
+      expect(match!.node.name).toBe('getValue');
+      expect(match!.note).toBe('');
 
-      handler.closeAll();
       cg.destroy();
       cleanupTempDir(tmpDir);
     });
 
     it.skipIf(!HAS_SQLITE)('should note when multiple symbols share the same name', async () => {
-      const { ToolHandler } = await import('../src/mcp/tools');
+      const { findSymbol } = await import('../src/search/symbol-resolver');
       const CodeGraph = (await import('../src/index')).default;
 
       const tmpDir = createTempDir();
       const srcDir = path.join(tmpDir, 'src');
       fs.mkdirSync(srcDir, { recursive: true });
 
-      // Two files with the same function name
       fs.writeFileSync(path.join(srcDir, 'a.ts'), `
 export function handle(): void {}
 `);
@@ -601,22 +594,17 @@ export function handle(): void {}
       });
       await cg.indexAll();
 
-      const handler = new ToolHandler(cg);
-      const findSymbol = (handler as any).findSymbol.bind(handler);
-
       const match = findSymbol(cg, 'handle');
       expect(match).not.toBeNull();
-      expect(match.node.name).toBe('handle');
-      // Should have a disambiguation note
-      expect(match.note).toContain('2 symbols named "handle"');
+      expect(match!.node.name).toBe('handle');
+      expect(match!.note).toContain('2 symbols named "handle"');
 
-      handler.closeAll();
       cg.destroy();
       cleanupTempDir(tmpDir);
     });
 
     it.skipIf(!HAS_SQLITE)('should return null when symbol is not found', async () => {
-      const { ToolHandler } = await import('../src/mcp/tools');
+      const { findSymbol } = await import('../src/search/symbol-resolver');
       const CodeGraph = (await import('../src/index')).default;
 
       const tmpDir = createTempDir();
@@ -629,13 +617,9 @@ export function handle(): void {}
       });
       await cg.indexAll();
 
-      const handler = new ToolHandler(cg);
-      const findSymbol = (handler as any).findSymbol.bind(handler);
-
       const match = findSymbol(cg, 'nonExistentSymbol');
       expect(match).toBeNull();
 
-      handler.closeAll();
       cg.destroy();
       cleanupTempDir(tmpDir);
     });

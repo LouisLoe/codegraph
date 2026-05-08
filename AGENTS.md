@@ -74,54 +74,109 @@
 
 ---
 
-## CodeGraph MCP 使用指南
+## CodeGraph CLI 使用指南
 
-本项目已配置 CodeGraph MCP 服务器，用于代码探索和语义分析。
+通过 Bash 工具调用 `codegraph` CLI 命令进行代码探索和语义分析。
+修改代码后 `npm run build` 即生效，无需重启服务。
 
-### 可用 MCP 工具
+### 可用 CLI 命令
 
-| 工具名 | 用途 | 示例场景 |
-|--------|------|----------|
-| `codegraph_search` | 按名称搜索符号 | 查找函数、类、接口定义 |
-| `codegraph_context` | 为任务构建上下文 | 理解特定功能的实现 |
-| `codegraph_explore` | 深度探索（单次调用） | 理解复杂系统的工作流程 |
-| `codegraph_callers` | 查找调用者 | 分析函数被哪些地方调用 |
-| `codegraph_callees` | 查找被调用者 | 追踪函数依赖 |
-| `codegraph_impact` | 分析变更影响 | 修改前评估影响范围 |
-| `codegraph_node` | 获取符号详情 | 查看函数签名、文档、源码 |
-| `codegraph_files` | 获取项目结构 | 快速浏览文件树 |
-| `codegraph_status` | 检查索引状态 | 确认索引是否最新 |
-| `codegraph_architecture` | 生成 C4 架构图 | 理解项目架构、模块依赖、调用流程，交互时序 |
+| 命令 | 用途 | 示例场景 |
+|------|------|----------|
+| `codegraph query <search>` | 按名称搜索符号 | 查找函数、类、接口定义 |
+| `codegraph context <task>` | 为任务构建上下文 | 理解特定功能的实现 |
+| `codegraph explore <query>` | 深度探索（分组源码） | 理解复杂系统的工作流程 |
+| `codegraph callers <symbol>` | 查找调用者 | 分析函数被哪些地方调用 |
+| `codegraph callees <symbol>` | 查找被调用者 | 追踪函数依赖 |
+| `codegraph impact <symbol>` | 分析变更影响 | 修改前评估影响范围 |
+| `codegraph node <symbol>` | 获取符号详情 | 查看函数签名、文档、源码 |
+| `codegraph files` | 获取项目结构 | 快速浏览文件树 |
+| `codegraph status` | 检查索引状态 | 确认索引是否最新 |
+| `codegraph architecture` | 生成架构图 | 理解项目架构、模块依赖、调用流程 |
+| `codegraph sync` | 增量同步 | 文件变更后更新索引 |
+| `codegraph affected [files]` | 查找受影响的测试 | CI 中定位需要运行的测试 |
 
 ### 使用原则
 
-1. **优先使用 `codegraph_explore`** — 单次调用可返回多文件完整上下文，替代多次 grep/glob/read
-2. **搜索 → 探索** — 先用 `codegraph_search` 找到关键符号名，再用 `codegraph_explore` 深入理解
-3. **影响分析优先** — 修改前使用 `codegraph_impact` 评估影响，避免破坏其他模块
-4. **相信索引** — CodeGraph 返回的源码是完整的，不需要重复读取文件
-5. **架构理解用 C4 视图** — 先用 `codegraph_architecture(view="context")` 了解全局，再逐步深入
+1. **通过 Bash 工具调用** — 使用 `codegraph <command>` 而非 MCP 工具
+2. **`--json` 获取结构化输出** — 方便程序解析，如 `codegraph query foo --json`
+3. **搜索 → 探索** — 先 `codegraph query` 找符号名，再 `codegraph explore` 深入理解
+4. **影响分析优先** — 修改前用 `codegraph impact` 评估影响，避免破坏其他模块
+5. **相信索引** — explore 输出已包含完整源码，不需要重复读取文件
+6. **架构理解用 C4 视图** — 先 `codegraph architecture -v context` 了解全局，再逐步深入
 
 ### C4 架构图使用指南
 
-`codegraph_architecture` 工具基于 C4 模型，提供 6 种视图，帮助从宏观到微观理解项目：
+`codegraph architecture` 基于 C4 模型，提供 6 种视图：
 
-| 视图 | 参数 | 用途 | 适用场景 |
-|------|------|------|---------|
-| `context` | — | 系统全景 + 外部依赖 | 首次接触项目，了解系统边界 |
-| `container` | — | 部署单元 + 技术栈 | 理解有哪些可部署的服务/应用 |
-| `component` | `scope` | 模块内部架构 | 深入某个目录的组件结构 |
-| `code` | `scope` | 类/接口继承关系 | 理解类型系统的设计 |
-| `flow` | `entryPoint` | 调用链流程 | 追踪某个入口的执行路径 |
-| `sequence` | `entryPoint` | 组件间交互时序 | 理解模块间的调用时序 |
+| 视图 | 参数 | 用途 |
+|------|------|------|
+| `context` | — | 系统全景 + 外部依赖 |
+| `container` | — | 部署单元 + 技术栈 |
+| `component` | `-s <scope>` | 模块内部架构 |
+| `code` | `-s <scope>` | 类/接口继承关系 |
+| `flow` | `-e <symbol>` | 调用链流程 |
+| `sequence` | `-e <symbol>` | 组件间交互时序 |
 
 **推荐探索路径**：`context` → `container` → `component` → `code`
 
-**输出格式**：
-- `mermaid`（默认）— Mermaid 图表代码，AI agent 直接消费，可在 GitHub/VS Code 渲染
-- `ascii` — 终端友好文本图，人类直接阅读时使用（CLI 默认格式）
+**输出格式**：`-f ascii`（默认，终端友好）、`-f mermaid`（图表代码）、`-f json`（结构化）
+
+### 示例用法
+
+```bash
+# 搜索 ExtractionOrchestrator 类
+codegraph query ExtractionOrchestrator
+
+# 深度探索 AST 解析流程
+codegraph explore "TreeSitterExtractor AST parse extract"
+
+# 分析修改影响
+codegraph impact extractFunction
+
+# 获取符号详情（含源码）
+codegraph node --code extractFunction
+
+# 查找谁调用了 extractFunction
+codegraph callers extractFunction
+
+# 查找 extractFunction 调用了谁
+codegraph callees extractFunction
+
+# 获取项目文件结构
+codegraph files --filter src/extraction
+
+# 了解系统全景和外部依赖
+codegraph architecture -v context
+
+# 了解部署单元和技术栈
+codegraph architecture -v container
+
+# 深入 mcp 模块的组件结构
+codegraph architecture -v component -s src/mcp
+
+# 查看 mcp 模块的类继承关系
+codegraph architecture -v code -s src/mcp
+
+# 追踪 handleSearch 的调用流程
+codegraph architecture -v flow -e handleSearch
+
+# 查看 handleSearch 的组件间交互时序
+codegraph architecture -v sequence -e handleSearch
+
+# 获取结构化 JSON 输出
+codegraph architecture -v container -f json
+
+# 查找受影响的测试文件
+git diff --name-only | codegraph affected --stdin
+
+# 增量同步索引
+codegraph sync
+```
 
 ### 注意事项
 
 - CodeGraph 使用本地 SQLite 数据库，数据完全离线存储
 - 文件修改后需要重新索引（`codegraph sync` 自动检测）
-- 运行 `codegraph status` 查看最新索引状态
+- `npm run build` 后 CLI 命令立即使用新代码，无需重启
+- MCP 模式仍可通过 `codegraph serve --mcp` 使用，但 CLI 优先
