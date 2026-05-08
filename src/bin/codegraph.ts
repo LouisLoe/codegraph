@@ -1259,7 +1259,7 @@ program
 program
   .command('architecture')
   .description('Generate C4 architecture diagrams')
-  .requiredOption('-v, --view <view>', 'View: context|container|component|code|flow|sequence')
+  .requiredOption('-v, --view <view>', 'View: context|container|component|code|flow|sequence|layered')
   .option('-s, --scope <path>', 'Module path for component/code views')
   .option('-e, --entry-point <symbol>', 'Entry point for flow/sequence views')
   .option('-d, --depth <number>', 'Traversal depth', '7')

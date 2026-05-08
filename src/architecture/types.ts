@@ -1,6 +1,7 @@
 export type C4ViewLevel = 'context' | 'container' | 'component' | 'code';
 export type C4SupplementaryView = 'flow' | 'sequence';
-export type C4View = C4ViewLevel | C4SupplementaryView;
+export type C4ExtendedView = 'layered';
+export type C4View = C4ViewLevel | C4SupplementaryView | C4ExtendedView;
 
 export type C4ElementKind =
   | 'person'
@@ -28,6 +29,10 @@ export interface C4Element {
   path?: string;
   nodeCount?: number;
   publicAPI?: string[];
+  layer?: string;
+  layerOrder?: number;
+  subSteps?: string[];
+  output?: string;
 }
 
 export interface C4Relationship {
@@ -35,6 +40,7 @@ export interface C4Relationship {
   target: string;
   label: string;
   weight: number;
+  connectorLabel?: string;
 }
 
 export interface C4Metadata {
@@ -74,6 +80,32 @@ export interface SequenceMessage {
   to: string;
   label: string;
   order: number;
+}
+
+export interface LayeredModel {
+  title: string;
+  layers: LayerInfo[];
+  layerRelationships: LayerRelationship[];
+  metadata: C4Metadata;
+}
+
+export interface LayerInfo {
+  name: string;
+  technology?: string;
+  elements: LayerElement[];
+  output?: string;
+}
+
+export interface LayerElement {
+  name: string;
+  items: string[];
+}
+
+export interface LayerRelationship {
+  fromLayer: string;
+  toLayer: string;
+  label: string;
+  connectorLabel?: string;
 }
 
 export interface ArchitectureOptions {

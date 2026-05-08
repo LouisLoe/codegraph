@@ -13,6 +13,10 @@ import type {
   PackageManifest,
   FrameworkInfo,
   ContainerRole,
+  LayeredModel,
+  LayerInfo,
+  LayerElement,
+  LayerRelationship,
 } from './types';
 
 export interface AggregationContext {
@@ -565,6 +569,132 @@ export class Aggregator {
     }
 
     return { participants, messages };
+  }
+
+  buildLayeredView(scope: string, _maxNodes: number, _detection: DetectionResult): LayeredModel {
+    const scopeDir = path.resolve(this.projectRoot, scope);
+    const allFiles = this.ctx.getAllFilePaths();
+    const scopedFiles = allFiles.filter(f => {
+      const abs = path.resolve(this.projectRoot, f);
+      return abs === scopeDir || abs.startsWith(scopeDir + path.sep);
+    });
+
+    const layerMap = new Map<string, Map<string, string[]>>();
+    for (const file of scopedFiles) {
+      const rel = path.relative(scopeDir, path.resolve(this.projectRoot, file));
+      const parts = rel.split(path.sep);
+      if (parts.length < 2) continue;
+      const layerName = parts[0]!;
+      const componentName = parts.length > 2 ? parts[1]! : path.basename(file, path.extname(file));
+      if (!layerMap.has(layerName)) {
+        layerMap.set(layerName, new Map());
+      }
+      const compMap = layerMap.get(layerName)!;
+      const exports = this.ctx.getExportedSymbols(file);
+      const names = exports.filter(e => e.isExported).map(e => e.name);
+      if (names.length > 0) {
+        if (!compMap.has(componentName)) {
+          compMap.set(componentName, []);
+        }
+        const items = compMap.get(componentName)!;
+        for (const n of names) {
+          if (items.length < 8) items.push(n);
+        }
+      }
+    }
+
+    const dirDeps = new Map<string, Set<string>>();
+    for (const file of scopedFiles) {
+      const rel = path.relative(scopeDir, path.resolve(this.projectRoot, file));
+      const parts = rel.split(path.sep);
+      if (parts.length < 2) continue;
+      const srcLayer = parts[0]!;
+      const deps = this.ctx.getFileDependencies(file);
+      for (const dep of deps) {
+        const depAbs = path.resolve(this.projectRoot, dep);
+        const depRel = path.relative(scopeDir, depAbs);
+        const depParts = depRel.split(path.sep);
+        if (depParts.length < 2) continue;
+        const tgtLayer = depParts[0]!;
+        if (tgtLayer === srcLayer) continue;
+        if (!dirDeps.has(srcLayer)) {
+          dirDeps.set(srcLayer, new Set());
+        }
+        dirDeps.get(srcLayer)!.add(tgtLayer);
+      }
+    }
+
+    const LAYER_ORDER_HINTS: Record<string, number> = {
+      shell: 0, ui: 0, view: 0, presentation: 0, page: 0, screen: 0, app: 0,
+      protocol: 1, schema: 1, api: 1, contract: 1, types: 1, model: 1,
+      builder: 2, service: 2, handler: 2, controller: 2, usecase: 2, feature: 2,
+      layout: 3, engine: 3, core: 3, domain: 3, logic: 3, process: 3,
+      shared: 4, common: 4, util: 4, lib: 4, helper: 4, infra: 4, infrastructure: 4,
+      data: 5, repository: 5, store: 5, db: 5, persistence: 5, dal: 5,
+    };
+
+    const layers: LayerInfo[] = [];
+    const sortedLayerNames = [...layerMap.keys()].sort((a, b) => {
+      const orderA = LAYER_ORDER_HINTS[a.toLowerCase()] ?? 99;
+      const orderB = LAYER_ORDER_HINTS[b.toLowerCase()] ?? 99;
+      return orderA - orderB;
+    });
+
+    for (const layerName of sortedLayerNames) {
+      const compMap = layerMap.get(layerName)!;
+      const elements: LayerElement[] = [];
+      for (const [compName, items] of compMap) {
+        elements.push({ name: compName, items });
+      }
+      const techSet = new Set<string>();
+      for (const file of scopedFiles) {
+        const rel = path.relative(scopeDir, path.resolve(this.projectRoot, file));
+        const parts = rel.split(path.sep);
+        if (parts[0] === layerName) {
+          const ext = path.extname(file);
+          if (ext === '.ts' || ext === '.tsx') techSet.add('TypeScript');
+          else if (ext === '.js' || ext === '.jsx') techSet.add('JavaScript');
+          else if (ext === '.zig') techSet.add('Zig');
+          else if (ext === '.rs') techSet.add('Rust');
+          else if (ext === '.py') techSet.add('Python');
+          else if (ext === '.swift') techSet.add('Swift');
+          else if (ext === '.kt') techSet.add('Kotlin');
+        }
+      }
+      layers.push({
+        name: layerName,
+        technology: techSet.size > 0 ? [...techSet].join(', ') : undefined,
+        elements,
+      });
+    }
+
+    const layerRelationships: LayerRelationship[] = [];
+    const seenRels = new Set<string>();
+    for (const [srcLayer, tgtLayers] of dirDeps) {
+      for (const tgtLayer of tgtLayers) {
+        const key = `${srcLayer}->${tgtLayer}`;
+        if (seenRels.has(key)) continue;
+        seenRels.add(key);
+        layerRelationships.push({
+          fromLayer: srcLayer,
+          toLayer: tgtLayer,
+          label: 'depends on',
+        });
+      }
+    }
+
+    const stats = this.ctx.getStats();
+    return {
+      title: `Layered Architecture - ${path.basename(scopeDir)}`,
+      layers,
+      layerRelationships,
+      metadata: {
+        projectRoot: this.projectRoot,
+        totalNodes: stats.nodeCount,
+        totalEdges: stats.edgeCount,
+        generatedAt: Date.now(),
+      },
+    };
   }
 
   private inferContainerRole(pkg: PackageManifest, frameworks: FrameworkInfo[]): ContainerRole {

@@ -5,6 +5,7 @@ import type {
   FlowModel,
   FlowStep,
   SequenceModel,
+  LayeredModel,
 } from './types';
 
 const KIND_ICON: Record<C4ElementKind, string> = {
@@ -139,8 +140,124 @@ function sideBySide(boxes: string[][], gap = 4): string[] {
   return result;
 }
 
+function layeredBox(
+  title: string,
+  subGroups: Array<{ name: string; items: string[] }>,
+  totalWidth: number,
+  tech?: string,
+  output?: string
+): string[] {
+  const innerW = totalWidth - 4;
+  const lines: string[] = [];
 
-export function renderAscii(model: C4Model | FlowModel | SequenceModel): string {
+  lines.push(`\u250C${'\u2500'.repeat(innerW + 2)}\u2510`);
+
+  const titleLine = tech ? `${title} (${tech})` : title;
+  lines.push(`\u2502 ${padRight(titleLine, innerW + 1)}\u2502`);
+  lines.push(`\u251C${'\u2500'.repeat(innerW + 2)}\u2524`);
+
+  if (subGroups.length === 0) {
+    lines.push(`\u2502 ${padRight('(empty layer)', innerW + 1)}\u2502`);
+  } else {
+    const GAP = 2;
+    const groupBoxes: string[][] = [];
+    for (const g of subGroups) {
+      const maxItemLen = Math.max(
+        strLen(g.name) + 2,
+        ...g.items.slice(0, 5).map(it => strLen(truncate(it, 28))),
+        g.items.length > 5 ? strLen(`+${g.items.length - 5} more`) : 0,
+      );
+      const boxInnerW = Math.max(maxItemLen, 8);
+      const b = box(
+        [truncate(g.name, boxInnerW)]
+          .concat(g.items.slice(0, 5).map(it => truncate(it, boxInnerW)))
+          .concat(g.items.length > 5 ? [`+${g.items.length - 5} more`] : []),
+        boxInnerW
+      );
+      groupBoxes.push(b);
+    }
+
+    const boxWidths = groupBoxes.map(b => b.length > 0 ? strLen(b[0]!) : 0);
+    const totalBoxesW = boxWidths.reduce((s, w) => s + w, 0) + (groupBoxes.length - 1) * GAP;
+
+    if (totalBoxesW <= innerW) {
+      const maxH = Math.max(...groupBoxes.map(b => b.length));
+      for (let row = 0; row < maxH; row++) {
+        let line = '';
+        for (let i = 0; i < groupBoxes.length; i++) {
+          const gb = groupBoxes[i]!;
+          const w = boxWidths[i]!;
+          const rowStr = row < gb.length ? gb[row]! : ' '.repeat(w);
+          line += padRight(rowStr, w) + ' '.repeat(GAP);
+        }
+        lines.push(`\u2502 ${padRight(line.slice(0, innerW), innerW + 1)}\u2502`);
+      }
+    } else {
+      const maxPerRow = Math.max(1, Math.floor((innerW + GAP) / (Math.max(...boxWidths) + GAP)));
+      const rows: string[][][] = [];
+      for (let i = 0; i < groupBoxes.length; i += maxPerRow) {
+        rows.push(groupBoxes.slice(i, i + maxPerRow));
+      }
+      for (const rowBoxes of rows) {
+        const rowWidths = rowBoxes.map(b => b.length > 0 ? strLen(b[0]!) : 0);
+        const maxH = Math.max(...rowBoxes.map(b => b.length));
+        for (let row = 0; row < maxH; row++) {
+          let line = '';
+          for (let i = 0; i < rowBoxes.length; i++) {
+            const gb = rowBoxes[i]!;
+            const w = rowWidths[i]!;
+            const rowStr = row < gb.length ? gb[row]! : ' '.repeat(w);
+            line += padRight(rowStr, w) + ' '.repeat(GAP);
+          }
+          lines.push(`\u2502 ${padRight(line.slice(0, innerW), innerW + 1)}\u2502`);
+        }
+      }
+    }
+  }
+
+  if (output) {
+    lines.push(`\u251C${'\u2500'.repeat(innerW + 2)}\u2524`);
+    lines.push(`\u2502 \u2192 ${padRight(output, innerW - 2)}\u2502`);
+  }
+
+  lines.push(`\u2514${'\u2500'.repeat(innerW + 2)}\u2518`);
+  return lines;
+}
+
+function verticalConnector(labels: string[], width: number): string[] {
+  const lines: string[] = [];
+  const centerX = Math.floor(width / 2);
+
+  for (const label of labels) {
+    const leftLabel = label.length > 0 ? ` ${label} ` : '';
+    const labelEnd = centerX - 1;
+    const labelStart = Math.max(0, labelEnd - leftLabel.length);
+    const paddedLine = ' '.repeat(width);
+    const result = [...paddedLine];
+    for (let i = 0; i < leftLabel.length && labelStart + i < centerX; i++) {
+      result[labelStart + i] = leftLabel[i]!;
+    }
+    result[centerX] = '\u2502';
+    lines.push(result.join(''));
+  }
+
+  if (labels.length === 0) {
+    const line = ' '.repeat(width);
+    const chars = [...line];
+    chars[centerX] = '\u2502';
+    lines.push(chars.join(''));
+  }
+
+  const arrowLine = ' '.repeat(width);
+  const arrowChars = [...arrowLine];
+  arrowChars[centerX] = '\u25BC';
+  lines.push(arrowChars.join(''));
+
+  return lines;
+}
+
+export function renderAscii(model: C4Model | FlowModel | SequenceModel | LayeredModel): string {
+  if ('layers' in model) return renderLayeredAscii(model);
   if ('level' in model) return renderC4Ascii(model);
   if ('entryPoint' in model) return renderFlowAscii(model);
   if ('participants' in model) return renderSequenceAscii(model);
@@ -577,6 +694,60 @@ function renderSequenceAscii(model: SequenceModel): string {
   for (const p of model.participants) {
     const icon = p.kind === 'class' ? '\u25C6' : '\u25C7';
     lines.push(`  ${icon} ${p.name} (${p.path})`);
+  }
+
+  return lines.join('\n');
+}
+
+function renderLayeredAscii(model: LayeredModel): string {
+  const lines: string[] = [];
+  lines.push(`\u2550\u2550\u2550 ${model.title} \u2550\u2550\u2550`);
+  lines.push('');
+
+  if (model.layers.length === 0) {
+    lines.push('  (no layers detected)');
+    return lines.join('\n');
+  }
+
+  const TOTAL_WIDTH = 72;
+
+  for (let i = 0; i < model.layers.length; i++) {
+    const layer = model.layers[i]!;
+    const layerBox = layeredBox(
+      layer.name,
+      layer.elements,
+      TOTAL_WIDTH,
+      layer.technology,
+      layer.output
+    );
+    for (const l of layerBox) lines.push(l);
+
+    if (i < model.layers.length - 1) {
+      lines.push('');
+      const rels = model.layerRelationships.filter(r => r.fromLayer === layer.name);
+      const connectorLabels: string[] = [];
+      for (const rel of rels) {
+        const label = rel.connectorLabel || rel.label;
+        connectorLabels.push(label);
+      }
+      if (connectorLabels.length > 0) {
+        for (const cl of verticalConnector(connectorLabels, TOTAL_WIDTH)) lines.push(cl);
+      } else {
+        for (const cl of verticalConnector([], TOTAL_WIDTH)) lines.push(cl);
+      }
+      lines.push('');
+    }
+  }
+
+  if (model.layerRelationships.length > 0) {
+    lines.push('');
+    lines.push('  Layer Dependencies:');
+    for (const rel of model.layerRelationships) {
+      const arrow = rel.connectorLabel
+        ? `\u2500\u2500${rel.connectorLabel}\u2500\u2500\u25B6`
+        : `\u2500\u2500${rel.label}\u2500\u2500\u25B6`;
+      lines.push(`  ${rel.fromLayer} ${arrow} ${rel.toLayer}`);
+    }
   }
 
   return lines.join('\n');

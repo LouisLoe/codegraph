@@ -4,6 +4,7 @@ import type {
   C4ElementKind,
   FlowModel,
   SequenceModel,
+  LayeredModel,
 } from './types';
 
 const C4_STYLES: Record<C4ElementKind, string> = {
@@ -36,7 +37,8 @@ function formatEdgeLabel(label: string, weight: number): string {
   return weight > 1 ? `${t} (${weight})` : t;
 }
 
-export function renderMermaid(model: C4Model | FlowModel | SequenceModel): string {
+export function renderMermaid(model: C4Model | FlowModel | SequenceModel | LayeredModel): string {
+  if ('layers' in model) return renderLayered(model);
   if ('level' in model) return renderC4(model);
   if ('entryPoint' in model) return renderFlow(model);
   if ('participants' in model) return renderSequence(model);
@@ -326,6 +328,37 @@ function buildLegend(model: C4Model): string {
   }
   if (hasDatastore) {
     lines.push(`  style legend_datastore ${DATASTORE_STYLE}`);
+  }
+
+  return lines.join('\n');
+}
+
+function renderLayered(model: LayeredModel): string {
+  const lines: string[] = [];
+  lines.push('graph TB');
+
+  for (let i = 0; i < model.layers.length; i++) {
+    const layer = model.layers[i]!;
+    const layerId = sanitizeId(`layer_${layer.name}`);
+    lines.push(`  subgraph ${layerId} ["${layer.name}${layer.technology ? ` (${layer.technology})` : ''}"]`);
+    for (const el of layer.elements) {
+      const elId = sanitizeId(`${layer.name}_${el.name}`);
+      const itemsStr = el.items.slice(0, 5).join('<br/>');
+      const moreStr = el.items.length > 5 ? `<br/>+${el.items.length - 5} more` : '';
+      lines.push(`    ${elId}["${el.name}<br/><small>${itemsStr}${moreStr}</small>"]`);
+    }
+    lines.push('  end');
+  }
+
+  for (let i = 0; i < model.layerRelationships.length; i++) {
+    const rel = model.layerRelationships[i]!;
+    const fromId = sanitizeId(`layer_${rel.fromLayer}`);
+    const toId = sanitizeId(`layer_${rel.toLayer}`);
+    lines.push(`  ${fromId} -->|"${rel.connectorLabel || rel.label}"| ${toId}`);
+  }
+
+  for (const layer of model.layers) {
+    lines.push(`  style ${sanitizeId(`layer_${layer.name}`)} fill:#2E86C1,color:#fff,stroke:none`);
   }
 
   return lines.join('\n');

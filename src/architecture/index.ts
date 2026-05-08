@@ -1,4 +1,4 @@
-import type { C4Model, FlowModel, SequenceModel, ArchitectureOptions } from './types';
+import type { C4Model, FlowModel, SequenceModel, LayeredModel, ArchitectureOptions } from './types';
 import { ArchitectureDetector } from './detector';
 import { Aggregator, AggregationContext } from './aggregator';
 import { renderMermaid } from './mermaid';
@@ -17,7 +17,7 @@ export class ArchitectureBuilder {
     this.aggregator = new Aggregator(projectRoot, ctx);
   }
 
-  build(options: ArchitectureOptions): C4Model | FlowModel | SequenceModel {
+  build(options: ArchitectureOptions): C4Model | FlowModel | SequenceModel | LayeredModel {
     const scope = options.scope ?? '.';
     const depth = options.depth ?? 3;
     const maxNodes = options.maxNodes ?? 50;
@@ -52,12 +52,16 @@ export class ArchitectureBuilder {
         return this.aggregator.buildFlowView(entryPoint, depth, maxNodes);
       case 'sequence':
         return this.aggregator.buildSequenceView(entryPoint, depth, maxNodes);
+      case 'layered': {
+        const detection = this.detector.detect();
+        return this.aggregator.buildLayeredView(scope, maxNodes, detection);
+      }
     }
   }
 }
 
 export function formatArchitectureOutput(
-  model: C4Model | FlowModel | SequenceModel,
+  model: C4Model | FlowModel | SequenceModel | LayeredModel,
   format: 'mermaid' | 'json' | 'ascii'
 ): string {
   if (format === 'json') return JSON.stringify(model, null, 2);
