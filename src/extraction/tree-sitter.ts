@@ -27,6 +27,18 @@ import { DfmExtractor } from './dfm-extractor';
 export { generateNodeId } from './tree-sitter-helpers';
 
 /**
+ * Count lines in a string without creating a temporary array.
+ * Avoids source.split('\n').length which temporarily doubles memory for large files.
+ */
+function countLines(source: string): number {
+  let count = 1;
+  for (let i = 0; i < source.length; i++) {
+    if (source.charCodeAt(i) === 10) count++; // '\n'
+  }
+  return count;
+}
+
+/**
  * Extract the name from a node based on language
  */
 function extractName(node: SyntaxNode, source: string, extractor: LanguageExtractor): string {
@@ -110,6 +122,7 @@ export class TreeSitterExtractor {
   private extractor: LanguageExtractor | null = null;
   private nodeStack: string[] = []; // Stack of parent node IDs
   private methodIndex: Map<string, string> | null = null; // lookup key → node ID for Pascal defProc lookup
+  private nodeIdMap = new Map<string, Node>(); // O(1) lookup by node ID
 
   constructor(filePath: string, source: string, language?: Language) {
     this.filePath = filePath;
@@ -174,7 +187,7 @@ export class TreeSitterExtractor {
         filePath: this.filePath,
         language: this.language,
         startLine: 1,
-        endLine: this.source.split('\n').length,
+        endLine: countLines(this.source),
         startColumn: 0,
         endColumn: 0,
         isExported: false,
@@ -383,6 +396,7 @@ export class TreeSitterExtractor {
     };
 
     this.nodes.push(newNode);
+    this.nodeIdMap.set(id, newNode);
 
     // Add containment edge from parent
     if (this.nodeStack.length > 0) {
@@ -415,11 +429,9 @@ export class TreeSitterExtractor {
    * Build qualified name from node stack
    */
   private buildQualifiedName(name: string): string {
-    // Build a qualified name from the semantic hierarchy only (no file path).
-    // The file path is stored separately in filePath and pollutes FTS if included here.
     const parts: string[] = [];
     for (const nodeId of this.nodeStack) {
-      const node = this.nodes.find((n) => n.id === nodeId);
+      const node = this.nodeIdMap.get(nodeId);
       if (node && node.kind !== 'file') {
         parts.push(node.name);
       }
@@ -456,7 +468,7 @@ export class TreeSitterExtractor {
     if (this.nodeStack.length === 0) return false;
     const parentId = this.nodeStack[this.nodeStack.length - 1];
     if (!parentId) return false;
-    const parentNode = this.nodes.find((n) => n.id === parentId);
+    const parentNode = this.nodeIdMap.get(parentId);
     if (!parentNode) return false;
     return (
       parentNode.kind === 'class' ||
@@ -1395,10 +1407,11 @@ export class TreeSitterExtractor {
       const func = getChildByField(node, 'function') || node.namedChild(0);
 
       if (func) {
-        if (func.type === 'member_expression' || func.type === 'attribute' || func.type === 'selector_expression' || func.type === 'navigation_expression') {
+        if (func.type === 'member_expression' || func.type === 'attribute' || func.type === 'selector_expression' || func.type === 'navigation_expression' || func.type === 'field_expression') {
           // Method call: obj.method() or obj.field.method()
           // Go uses selector_expression with 'field', JS/TS uses member_expression with 'property'
           // Kotlin uses navigation_expression with navigation_suffix > simple_identifier
+          // Zig uses field_expression with 'object' and 'member'
           let property = getChildByField(func, 'property') || getChildByField(func, 'field');
           if (!property) {
             const child1 = func.namedChild(1);

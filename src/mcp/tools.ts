@@ -287,16 +287,16 @@ export const tools: ToolDefinition[] = [
   },
   {
     name: 'codegraph_architecture',
-    description: `Generate C4 architecture views for understanding project structure at different abstraction levels.
-- 'context': System overview with external dependencies (Level 1)
-- 'container': Deployable units and their tech stack (Level 2)
-- 'component': Module-level structure within a scope directory (Level 3)
-- 'code': Class/interface diagrams with inheritance (Level 4)
+    description: `Generate architecture views for understanding project structure at different abstraction levels. Rendered using D2 DSL.
+- 'context': System overview with directory-level dependencies and external deps
+- 'container': System overview with database markers
+- 'component': Module-level class/interface structure with uses/implements edges
+- 'code': Class-level code structure
 - 'flow': Call flow from an entry point
 - 'sequence': Interaction sequence between components
 
-For AI agents: Start with 'context' to understand the system, then drill into 'container' → 'component' → 'code'.
-IMPORTANT format selection: Default is 'mermaid' (for AI agent consumption). Use 'ascii' when the human user wants to see a terminal-friendly text diagram. Use 'json' ONLY when you need structured data for programmatic processing.`,
+For AI agents: Start with 'context' to understand the system, then drill into 'component' with a scope to see class-level details, then use 'flow' to trace call chains.
+IMPORTANT format selection: Default is 'd2' (D2 DSL, for AI agent consumption and editing). Use 'ascii' when the human user wants to see a terminal-friendly text diagram. Use 'svg' for image output. Use 'json' ONLY when you need structured data for programmatic processing.`,
     inputSchema: {
       type: 'object' as const,
       properties: {
@@ -307,9 +307,9 @@ IMPORTANT format selection: Default is 'mermaid' (for AI agent consumption). Use
         },
         format: {
           type: 'string',
-          description: "Output format: 'mermaid' (diagram code, default for AI agents), 'ascii' (text diagram, for human terminal display), 'json' (structured data, for programmatic processing)",
-          enum: ['ascii', 'json', 'mermaid'],
-          default: 'mermaid',
+          description: "Output format: 'd2' (D2 DSL, default for AI agents), 'ascii' (text diagram via D2, for human terminal display), 'svg' (image), 'json' (structured data)",
+          enum: ['ascii', 'd2', 'svg', 'png', 'json'],
+          default: 'd2',
         },
         scope: {
           type: 'string',
@@ -321,8 +321,8 @@ IMPORTANT format selection: Default is 'mermaid' (for AI agent consumption). Use
         },
         depth: {
           type: 'number',
-          description: 'Traversal depth for flow/sequence views (default: 3)',
-          default: 3,
+          description: 'Traversal depth for flow/sequence views (default: 5)',
+          default: 5,
         },
         maxNodes: {
           type: 'number',
@@ -828,10 +828,10 @@ export class ToolHandler {
   private async handleArchitecture(args: Record<string, unknown>): Promise<ToolResult> {
     const cg = this.getCodeGraph(args.projectPath as string | undefined);
     const view = this.validateString(args.view, 'view');
-    const format = (args.format as 'mermaid' | 'json' | 'ascii') || 'mermaid';
+    const format = (args.format as 'ascii' | 'd2' | 'svg' | 'png' | 'json') || 'd2';
     const scope = args.scope as string | undefined;
     const entryPoint = args.entryPoint as string | undefined;
-    const depth = (args.depth as number) ?? 3;
+    const depth = (args.depth as number) ?? 5;
     const maxNodes = (args.maxNodes as number) ?? 50;
 
     if (typeof view !== 'string') return view;

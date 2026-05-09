@@ -105,7 +105,7 @@ All tests used Claude Opus 4.6 (1M context) with Claude Code v2.1.91. Each test 
 | **Smart Context Building** | One tool call returns entry points, related symbols, and code snippets — no expensive exploration agents |
 | **Full-Text Search** | Find code by name instantly across your entire codebase, powered by FTS5 |
 | **Impact Analysis** | Trace callers, callees, and the full impact radius of any symbol before making changes |
-| **C4 Architecture Diagrams** | Generate system context, container, component, class, flow, and sequence diagrams from your code graph — Mermaid + JSON output |
+| **Architecture Diagrams** | Generate system context, component, flow, and sequence diagrams from your code graph — D2 DSL with ASCII/SVG/PNG output |
 | **Always Fresh** | File watcher uses native OS events (FSEvents/inotify/ReadDirectoryChangesW) with debounced auto-sync — the graph stays current as you code, zero config |
 | **21+ Languages** | TypeScript, JavaScript, Python, Go, Rust, Java, C#, PHP, Ruby, C, C++, Swift, Kotlin, Dart, Svelte, Liquid, Pascal/Delphi, Zig, Objective-C |
 | **100% Local** | No data leaves your machine. No API keys. No external services. SQLite database only |
@@ -242,7 +242,7 @@ At the start of a session, ask the user if they'd like to initialize CodeGraph:
 │         │                │                │                       │
 │  ┌─────────────┐         │                │                       │
 │  │ architecture│         │                │                       │
-│  │  C4 views   │         │                │                       │
+│  │  D2 views   │         │                │                       │
 │  └──────┬──────┘         │                │                       │
 │         │                │                │                       │
 │         └────────────────┼────────────────┘                       │
@@ -262,7 +262,7 @@ At the start of a session, ask the user if they'd like to initialize CodeGraph:
 
 3. **Resolution** — After extraction, references are resolved: function calls → definitions, imports → source files, class inheritance, and framework-specific patterns.
 
-4. **Architecture Detection** — Package manifests (Cargo.toml, package.json, pyproject.toml, build.zig.zon, etc.) are scanned to detect project structure, monorepo boundaries, and container roles. Results feed into C4 architecture views.
+4. **Architecture Detection** — Package manifests (Cargo.toml, package.json, pyproject.toml, build.zig.zon, etc.) are scanned to detect project structure, monorepo boundaries, and container roles. Results feed into architecture views rendered by D2.
 
 5. **Auto-Sync** — The MCP server watches your project using native OS file events. Changes are debounced (2-second quiet window), filtered to source files only, and incrementally synced. For CLI usage, run `codegraph sync` after code changes to update the index.
 
@@ -286,22 +286,24 @@ codegraph node <symbol>           # Get symbol details (--code for source, --jso
 codegraph callers <symbol>        # Find callers (--depth, --limit, --json)
 codegraph callees <symbol>        # Find callees (--depth, --limit, --json)
 codegraph impact <symbol>         # Analyze change impact radius (--depth, --json)
-codegraph architecture            # Generate C4 architecture diagrams
+codegraph architecture            # Generate architecture diagrams (D2)
 codegraph affected [files...]     # Find test files affected by changes (see below)
 codegraph serve --mcp             # Start MCP server (optional)
 ```
 
 ### `codegraph architecture`
 
-Generates C4 architecture views as Mermaid diagrams or JSON. Understand your project at different abstraction levels.
+Generates architecture diagrams using D2 DSL. Understand your project at different abstraction levels with ASCII, SVG, PNG, or D2 source output.
 
 ```bash
 codegraph architecture --view context                                    # System overview + external dependencies
-codegraph architecture --view container                                  # Deployable units + tech stack
-codegraph architecture --view component --scope src/mcp                  # Module-level structure
-codegraph architecture --view code --scope src/mcp                       # Class/interface diagrams
+codegraph architecture --view container                                  # System overview + database markers
+codegraph architecture --view component --scope src/mcp                  # Module-level class/interface structure
+codegraph architecture --view code --scope src/mcp                       # Class-level code structure
 codegraph architecture --view flow --entry-point handleSearch            # Call flow from entry point
 codegraph architecture --view sequence --entry-point handleSearch        # Component interaction sequence
+codegraph architecture --view context --format d2                        # D2 DSL source output
+codegraph architecture --view component --scope src/mcp --format svg     # SVG image output
 codegraph architecture --view container --format json                    # JSON structured output
 ```
 
@@ -310,12 +312,12 @@ codegraph architecture --view container --format json                    # JSON 
 | `-v, --view <type>` | View type: context, container, component, code, flow, sequence | (required) |
 | `-s, --scope <path>` | Module path (required for component/code) | — |
 | `-e, --entry-point <symbol>` | Entry symbol name (required for flow/sequence) | — |
-| `-d, --depth <n>` | Traversal depth for flow/sequence | `3` |
+| `-d, --depth <n>` | Traversal depth for flow/sequence | `5` |
 | `-n, --max-nodes <n>` | Max elements in diagram | `50` |
-| `-f, --format <fmt>` | Output format: ascii, mermaid, json | `ascii` |
+| `-f, --format <fmt>` | Output format: ascii, d2, svg, png, json | `ascii` |
 | `-p, --path <path>` | Project path | current directory |
 
-**Recommended exploration path**: `context` → `container` → `component` → `code`
+**Recommended exploration path**: `context` → `component -s <scope>` → `flow -e <symbol>`
 
 ### `codegraph affected`
 
@@ -362,46 +364,32 @@ When running as an MCP server (`codegraph serve --mcp`), CodeGraph exposes these
 | `codegraph_node` | Get details about a specific symbol (optionally with source code) |
 | `codegraph_files` | Get indexed file structure (faster than filesystem scanning) |
 | `codegraph_status` | Check index health and statistics |
-| `codegraph_architecture` | Generate C4 architecture diagrams (context, container, component, code, flow, sequence) |
+| `codegraph_architecture` | Generate architecture diagrams — context, container, component, code, flow, sequence |
 
 ### `codegraph_architecture`
 
-Generate C4 architecture views for understanding project structure at different abstraction levels. Uses package manifest detection (Cargo.toml, package.json, pyproject.toml, build.zig.zon, etc.) to precisely identify container boundaries.
+Generate architecture views for understanding project structure at different abstraction levels. Rendered using D2 DSL with multiple output formats.
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `view` | Yes | `context` \| `container` \| `component` \| `code` \| `flow` \| `sequence` |
-| `format` | No | `mermaid` (default) or `json` |
+| `format` | No | `d2` (default for AI agents), `ascii` (terminal text), `svg` (image), `json` (structured) |
 | `scope` | For component/code | Directory path (e.g., `"src/mcp"`) |
 | `entryPoint` | For flow/sequence | Function/method name (e.g., `"handleSearch"`) |
-| `depth` | No | Traversal depth for flow/sequence (default: 3) |
+| `depth` | No | Traversal depth for flow/sequence (default: 5) |
 | `maxNodes` | No | Max elements in diagram (default: 50) |
 | `projectPath` | No | Path to a different indexed project |
 
-**C4 View Levels:**
+**View Types:**
 
-| View | C4 Level | What It Shows | Mermaid Type |
-|------|----------|---------------|--------------|
-| `context` | Level 1 | System + external dependencies + users | `flowchart LR` |
-| `container` | Level 2 | Deployable units, tech stack, databases | `flowchart TB` |
-| `component` | Level 3 | Module structure, public APIs, dependencies | `flowchart TB` |
-| `code` | Level 4 | Class/interface inheritance, members | `classDiagram` |
-| `flow` | Supplementary | Call chain from an entry point | `flowchart TD` |
-| `sequence` | Supplementary | Component interaction timeline | `sequenceDiagram` |
-
-**Example Mermaid output (container view):**
-
-```mermaid
-flowchart TB
-  subgraph My System
-    API[API Server<br/>TypeScript/Express]
-    Worker[Background Worker<br/>TypeScript/Bull]
-    DB[(PostgreSQL)]
-  end
-  API --> Worker
-  API --> DB
-  Worker --> DB
-```
+| View | What It Shows | Output |
+|------|---------------|--------|
+| `context` | System overview + directory-level dependencies + external deps | D2 diagram |
+| `container` | System overview + database markers | D2 diagram |
+| `component` | Module-level class/interface structure with `uses`/`implements` edges | D2 diagram |
+| `code` | Class-level code structure | D2 diagram |
+| `flow` | Call chain from an entry point | D2 diagram |
+| `sequence` | Component interaction timeline | D2 sequence diagram |
 
 ---
 
@@ -422,13 +410,15 @@ const callers = cg.getCallers(results[0].node.id);
 const context = await cg.buildContext('fix login bug', { maxNodes: 20, includeCode: true, format: 'markdown' });
 const impact = cg.getImpactRadius(results[0].node.id, 2);
 
-// C4 Architecture diagrams
-const contextView = cg.getArchitecture({ view: 'context' });          // Mermaid string
+// Architecture diagrams (D2)
+const contextView = cg.getArchitecture({ view: 'context' });          // ASCII by default
 const containerView = cg.getArchitecture({ view: 'container' });
 const componentView = cg.getArchitecture({ view: 'component', scope: 'src/mcp' });
 const codeView = cg.getArchitecture({ view: 'code', scope: 'src/mcp' });
 const flowView = cg.getArchitecture({ view: 'flow', entryPoint: 'handleSearch' });
 const sequenceView = cg.getArchitecture({ view: 'sequence', entryPoint: 'handleSearch', depth: 5 });
+const d2View = cg.getArchitecture({ view: 'context', format: 'd2' });     // D2 DSL source
+const svgView = cg.getArchitecture({ view: 'container', format: 'svg' }); // SVG image
 const jsonView = cg.getArchitecture({ view: 'container', format: 'json' });  // JSON string
 
 cg.watch();   // auto-sync on file changes

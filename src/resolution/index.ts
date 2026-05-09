@@ -109,6 +109,14 @@ const PASCAL_BUILT_INS = new Set([
   'IInterface', 'IUnknown',
 ]);
 
+const ZIG_STDLIB_PACKAGES = new Set([
+  'std',
+]);
+
+const ZIG_BUILT_INS = new Set([
+  'true', 'false', 'null', 'undefined', 'unreachable',
+]);
+
 /**
  * Reference Resolver
  *
@@ -653,6 +661,25 @@ export class ReferenceResolver {
       }
       if (PASCAL_BUILT_INS.has(name)) {
         return true;
+      }
+    }
+
+    // Zig built-ins and standard library
+    if (ref.language === 'zig') {
+      if (ZIG_BUILT_INS.has(name)) {
+        return true;
+      }
+      // @-prefixed builtin calls (@import, @panic, @memset, etc.)
+      if (name.startsWith('@')) {
+        return true;
+      }
+      // std standard library references (std.debug.print, std.mem, etc.)
+      const dotIdx = name.indexOf('.');
+      if (dotIdx > 0) {
+        const pkg = name.substring(0, dotIdx);
+        if (ZIG_STDLIB_PACKAGES.has(pkg)) {
+          return true;
+        }
       }
     }
 

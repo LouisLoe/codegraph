@@ -1,0 +1,48 @@
+# CodeGraph 项目知识
+
+## 架构决策
+
+- **WASM 语法 vs 仓库语法**：tree-sitter-wasms 中打包的 Zig 语法与 maxxnino/tree-sitter-zig（已归档）仓库的语法完全不同。WASM 版本使用常规节点名（function_declaration, call_expression, field_expression），而仓库版本使用不同的命名（SuffixExpr, FieldOrFnCall, FnProto）。始终以实际 WASM 解析输出为准。
+
+- **Zig AST 字段名缺失**：Zig WASM 语法中多个节点没有字段名（fieldName），如 struct_declaration/enum_declaration 没有 body 字段名，function_declaration 的 parameters 也没有字段名。必须使用 `namedChildren.find()` 代替 `childForFieldName()`。
+
+- **Zig 变量声明即类型声明**：`const MyStruct = struct { ... }` 中，struct/enum/union 是 variable_declaration 的子节点。通过 `resolveTypeAliasKind` hook 正确分类为 struct/enum 而非 type_alias。
+
+- **按语言隔离 Worker**：每个语言使用独立 Worker 线程（`Map<Language, Worker>`），而非所有语言共享一个 Worker。原因：tree-sitter #5547 — `scratch_query_cursor` 泄漏 native 内存（每语言 300-900MB），`--max-old-space-size` 无法限制（不在 V8 managed heap），只有销毁 V8 isolate 才能回收。按语言隔离后：(1) 内存泄漏不跨语言叠加；(2) 可按语言设置不同回收间隔（Swift/ObjC/C++ 每 50 文件回收，Go/Python 每 200）；(3) 单语言崩溃不影响其他语言。
+
+- **Worker resourceLimits**：Worker 线程设置 `maxOldGenerationSizeMb: 1024`，对 JS heap 有效但对 native 内存泄漏无效（tree-sitter #5547 的泄漏在 V8 Zone/native 内存）。
+
+- **nodeIdMap 代替线性搜索**：`buildQualifiedName()` 和 `isInsideClassLikeNode()` 使用 `Map<string, Node>` 代替 `Array.find()`，复杂度从 O(n²) 降为 O(n)。
+
+## 踩过的坑
+
+- **Zig resolveBody 必须返回自身**：struct_declaration/enum_declaration 没有子字段名包装的 body，所有成员直接作为 namedChildren 存在。resolveBody 需要返回节点自身（而非查找 body 子节点），让 extractStruct/extractEnum 遍历其 namedChildren。
+
+- **Zig 方法识别**：Zig 的方法通过 parent 链判断（function_declaration 在 struct_declaration 内），而非通过 self 参数。getReceiverType 向上查找 struct_declaration → variable_declaration 中的 identifier 作为接收者类型名。
+
+- **Zig import 节点类型**：WASM 语法中 @import 解析为 `builtin_function`（不是 `import_builtin`）。extractImport 需要检查 builtin_identifier 的文本是否为 `@import`。
+
+- **Node 24 + web-tree-sitter OOM**：Node 24.9.0 + web-tree-sitter 0.25.10 在多语言索引时 V8 Zone OOM 崩溃。根因是 tree-sitter #5547（`scratch_query_cursor` native 内存泄漏），V8 13.6 的 CppHeap 所有权变更和 Sandbox 1TB 虚拟地址空间预留可能加剧。JSDoc 注释中不能写 `*/`（会被当作注释结束符）。
+
+## D2 ASCII 渲染经验
+
+- **嵌套容器 + 跨容器边 = 重复节点**：D2 无法将跨容器的边连接到容器内部的节点，会在容器外创建同名重复节点并连接到重复节点。这是 ASCII 输出难看的根因。
+- **ASCII 输出必须用 flat DSL**：不使用容器，只用节点和边。容器层级通过命名约定表示（如 `src.extraction.orchestrator` 作为扁平节点标签）。
+- **`near` 关键字不可用**：ELK 引擎（D2 默认）不支持 `near` 引用其他对象，仅支持常量值。
+- **方向选择**：`direction: down` 适合多层结构（利用纵向空间）；`direction: right` 适合线性流程。嵌套容器 + `direction: right` = 横向溢出。
+- **可读节点上限**：flat 布局约 10-12 节点；嵌套布局约 6-8 个顶层形状。超出后边交叉难以追踪。
+- **容器深度最多 1 层**：且仅当边在容器内部时可用。跨容器边在任何深度都会破坏 ASCII 输出。
+- **D2 特殊字符**：`@` 需引号包裹，`.` 是嵌套操作符，`*` 静默丢弃，`:` 和 `;` 静默误解析，`<` `>` 报错。
+- **`shape: class` ASCII 下只渲染空框**：类内部成员不显示，必须用普通节点+多行 label 代替。
+- **`\n` 在 D2 label 中不是换行**：D2 不解释 `\n` 为换行符，标签变成单行导致盒子超宽。单行标签更安全。
+- **emoji 在 ASCII 下渲染差**：不要在 D2 标签中使用 emoji，改用文本标记（`I:` 表示 interface，`E:` 表示 enum）。
+- **从 class 节点 BFS 无法遍历 method 的 calls 边**：BFS 从 class 节点出发不会自动遍历其 method 子节点的出边。必须显式从每个 method 子节点做 BFS，再聚合为 class→class 边。
+- **Flow 视图节点 ID 必须用可读名称**：原始 hash ID（如 `function_a9d65f8c...`）导致 D2 节点标签不可读，需 `idMap` 做原始ID→可读ID映射。
+- **每层节点数限制**：Flow 视图每层超过 4 个节点终端宽度就不够。
+- **Component view 切换逻辑**：root scope 或子目录 ≥3 时用目录级 view，否则用代码元素级 view（class/interface + exported function）。
+
+## 依赖关系
+
+- tree-sitter-wasms@0.1.13 (2025-10-07)：早于 Zig 0.16.0 (2026-04-13)，不含 0.16 新语法支持（@Struct, @Enum 等新内置函数），但核心语法结构（fn, struct, enum, call）未变，不影响主要提取功能。
+
+- web-tree-sitter@0.25.10：受 tree-sitter #5547 影响（scratch_query_cursor native 内存泄漏），影响 Node 18/20/22/24 全版本。上游尚未修复。

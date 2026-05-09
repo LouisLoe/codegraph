@@ -38,18 +38,13 @@
 <project>/xfile/
 ├── knowledge.md    # 项目知识：架构决策、踩过的坑、非显而易见的约定
 ├── lessons.md      # 纠正记录：用户纠正后沉淀的经验
-├── architectures.md # 项目整体架构，主要模块架构，保持全局结构信息
 └── todo/
     └── <session>.md  # 按会话隔离的任务跟踪，避免多会话冲突
 ```
 
 ### 知识维护规则
 
-- **开始工作时**，如果 `xfile/knowledge.md`和`xfile/architectures.md` 存在，先 Read 它们
-- **要变更架构时** 主动更新 `xfile/architectures.md` ，并记录：
-- 架构改进后是否距离“最小Effort原则”更近，差距还有多少
-- 用一个可视化图形体现全局整体架构、内部控制流和数据流
-- 各用一个可视化图形体现关键模块的整体架构和时序图
+- **开始工作时**，如果 `xfile/knowledge.md`存在，先 Read 它
 - **发现值得记录的信息时**，主动追加到 `. xfile/knowledge.md`。值得记录的：
   - 架构决策及其原因（为什么选 A 不选 B）
   - 踩过的坑（某个 API 的隐藏行为、某个配置的副作用）
@@ -118,24 +113,33 @@ CodeGraph builds a semantic knowledge graph of codebases for faster, smarter cod
 3. **搜索 → 探索** — 先 `codegraph query` 找符号名，再 `codegraph explore` 深入理解
 4. **影响分析优先** — 修改前用 `codegraph impact` 评估影响，避免破坏其他模块
 5. **相信索引** — explore 输出已包含完整源码，不需要重复读取文件
-6. **架构理解用 C4 视图** — 先 `codegraph architecture -v context` 了解全局，再逐步深入
+6. **架构理解用 D2 视图** — 先 `codegraph architecture -v context` 了解全局，再用 `-v component -s <scope>` 深入模块
 
-### C4 架构图使用指南
+### 架构图使用指南
 
-`codegraph architecture` 基于 C4 模型，提供 6 种视图：
+`codegraph architecture` 使用 D2 DSL 渲染架构图，提供以下视图：
 
 | 视图 | 参数 | 用途 |
 |------|------|------|
-| `context` | — | 系统全景 + 外部依赖 |
-| `container` | — | 部署单元 + 技术栈 |
-| `component` | `-s <scope>` | 模块内部架构 |
-| `code` | `-s <scope>` | 类/接口继承关系 |
-| `flow` | `-e <symbol>` | 调用链流程 |
-| `sequence` | `-e <symbol>` | 组件间交互时序 |
+| `context` | — | 系统全景 + 目录级依赖 + 外部依赖 |
+| `container` | — | 同 context，含数据库标记 |
+| `component` | `-s <scope>` | 模块内类/接口结构及依赖关系 |
+| `code` | `-s <scope>` | 同 component，类级代码结构 |
+| `flow` | `-e <symbol>` | 从入口函数追踪调用链 |
+| `sequence` | `-e <symbol>` | 组件间交互时序图 |
 
-**推荐探索路径**：`context` → `container` → `component` → `code`
+**推荐探索路径**：`context` → `component -s <scope>` → `flow -e <symbol>`
 
-**输出格式**：`-f ascii`（默认，终端友好）、`-f mermaid`（图表代码）、`-f json`（结构化）
+**输出格式**：`-f ascii`（默认，终端友好）、`-f d2`（D2 DSL 源码）、`-f svg`（图片）、`-f json`（结构化）
+
+| 选项 | 描述 | 默认值 |
+|------|------|--------|
+| `-v, --view <type>` | 视图类型 | （必选） |
+| `-s, --scope <path>` | 模块路径（component/code 使用） | — |
+| `-e, --entry-point <symbol>` | 入口符号（flow/sequence 使用） | — |
+| `-d, --depth <n>` | 遍历深度 | `5` |
+| `-n, --max-nodes <n>` | 图中最大元素数 | `50` |
+| `-f, --format <fmt>` | 输出格式: ascii, d2, svg, png, json | `ascii` |
 
 ### 示例用法
 
@@ -170,17 +174,23 @@ codegraph architecture -v container
 # 深入 mcp 模块的组件结构
 codegraph architecture -v component -s src/mcp
 
-# 查看 mcp 模块的类继承关系
+# 查看 mcp 模块的类级代码结构
 codegraph architecture -v code -s src/mcp
 
-# 追踪 handleSearch 的调用流程
-codegraph architecture -v flow -e handleSearch
+# 追踪 serializeToBuffer 的调用流程
+codegraph architecture -v flow -e serializeToBuffer -d 5
 
 # 查看 handleSearch 的组件间交互时序
 codegraph architecture -v sequence -e handleSearch
 
 # 获取结构化 JSON 输出
 codegraph architecture -v container -f json
+
+# 获取 D2 DSL 源码（AI agent 消费）
+codegraph architecture -v context -f d2
+
+# 获取 SVG 图片输出
+codegraph architecture -v component -s src/mcp -f svg
 
 # 查找受影响的测试文件
 git diff --name-only | codegraph affected --stdin

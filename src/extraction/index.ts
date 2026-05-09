@@ -26,8 +26,10 @@ import picomatch from 'picomatch';
 /**
  * Number of files to read in parallel during indexing.
  * File reads are I/O-bound; batching overlaps I/O wait with CPU parse work.
+ * Reduced from 10 to 5 to limit simultaneous source strings in memory,
+ * which matters for large files near the 1MB limit.
  */
-const FILE_IO_BATCH_SIZE = 10;
+const FILE_IO_BATCH_SIZE = 5;
 
 // PARSER_RESET_INTERVAL moved to parse-worker.ts (runs in worker thread)
 
@@ -39,13 +41,56 @@ const FILE_IO_BATCH_SIZE = 10;
 const PARSE_TIMEOUT_MS = 10_000;
 
 /**
- * Number of files to parse before recycling the worker thread.
+ * Per-language worker recycle intervals.
+ *
  * WASM linear memory can grow but NEVER shrink (WebAssembly spec limitation).
- * The only way to reclaim tree-sitter's WASM heap is to destroy the entire
- * V8 isolate by terminating the worker thread and spawning a fresh one.
- * This interval balances memory usage against the cost of reloading grammars.
+ * Additionally, tree-sitter's global scratch_query_cursor leaks native memory
+ * per language (see tree-sitter issue #5547). The only way to reclaim this
+ * memory is to destroy the entire V8 isolate by terminating the worker thread.
+ *
+ * Memory-hungry grammars (Swift, ObjC, C++) need more frequent recycling;
+ * lightweight grammars (Go, Python) can run longer between recycles.
  */
-const WORKER_RECYCLE_INTERVAL = 250;
+const LANGUAGE_RECYCLE_INTERVALS: Partial<Record<Language, number>> = {
+  swift: 50,
+  objective_c: 50,
+  objective_cpp: 50,
+  cpp: 50,
+  kotlin: 80,
+  csharp: 80,
+  java: 80,
+  typescript: 100,
+  tsx: 100,
+  javascript: 100,
+  jsx: 100,
+  go: 200,
+  python: 200,
+  ruby: 200,
+  rust: 200,
+  zig: 200,
+  dart: 200,
+  pascal: 200,
+  c: 200,
+  php: 200,
+};
+
+const DEFAULT_RECYCLE_INTERVAL = 100;
+
+function getRecycleInterval(language: Language): number {
+  return LANGUAGE_RECYCLE_INTERVALS[language] ?? DEFAULT_RECYCLE_INTERVAL;
+}
+
+/**
+ * Resource limits for worker threads.
+ * Caps the JS heap at 1GB to trigger graceful degradation before V8 OOM.
+ * Note: native/WASM memory leaks (tree-sitter #5547) are NOT bounded by
+ * maxOldGenerationSizeMb since they live outside V8's managed heap.
+ */
+const WORKER_RESOURCE_LIMITS = {
+  maxOldGenerationSizeMb: 1024,
+  maxYoungGenerationSizeMb: 64,
+  codeRangeSizeMb: 128,
+};
 
 /**
  * Progress callback for indexing operations
@@ -393,6 +438,40 @@ function scanDirectoryWalk(
 }
 
 /**
+ * Strip lines that are entirely comments to reduce WASM memory pressure.
+ * Preserves line numbers by replacing with empty lines.
+ * Handles: line comments (//, ///), block comments (slash-star), hash comments (#).
+ */
+function stripComments(source: string, language: Language): string {
+  const isHashComment = language === 'python' || language === 'ruby';
+  const lines = source.split('\n');
+  let inBlockComment = false;
+  return lines.map(line => {
+    if (inBlockComment) {
+      const endIdx = line.indexOf('*/');
+      if (endIdx >= 0) {
+        inBlockComment = false;
+        return line.substring(0, endIdx).trim() || '';
+      }
+      return '';
+    }
+    const blockStart = line.indexOf('/*');
+    if (blockStart >= 0) {
+      const blockEnd = line.indexOf('*/', blockStart + 2);
+      if (blockEnd >= 0) {
+        const stripped = (line.substring(0, blockStart) + line.substring(blockEnd + 2)).trim();
+        return stripped || '';
+      }
+      inBlockComment = true;
+      return line.substring(0, blockStart).trim() || '';
+    }
+    if (/^\s*\/\//.test(line)) return '';
+    if (isHashComment && /^\s*#/.test(line)) return '';
+    return line;
+  }).join('\n');
+}
+
+/**
  * Extraction orchestrator
  */
 export class ExtractionOrchestrator {
@@ -470,7 +549,8 @@ export class ExtractionOrchestrator {
     });
     await new Promise(resolve => setImmediate(resolve));
 
-    // Detect needed languages and load grammars in the parse worker
+    // Detect needed languages for the in-process fallback path.
+    // With per-language workers, grammars are loaded lazily in each worker.
     const neededLanguages = [...new Set(files.map((f) => detectLanguage(f)))];
     // .h files default to 'c' but may be C++ — ensure cpp grammar is loaded when c is needed
     if (neededLanguages.includes('c') && !neededLanguages.includes('cpp')) {
@@ -491,19 +571,35 @@ export class ExtractionOrchestrator {
       await loadGrammarsForLanguages(neededLanguages);
     }
 
-    // --- Worker lifecycle management ---
-    // The worker can crash (OOM in WASM) or hang on pathological files.
-    // We track pending parse promises and handle both cases:
-    //   - Timeout: terminate + restart the worker, reject the timed-out request
-    //   - Crash: reject all pending promises, restart for remaining files
-    let parseWorker: import('worker_threads').Worker | null = null;
+    // --- Per-language worker lifecycle management ---
+    // Each language gets its own worker thread, isolating WASM memory leaks.
+    // The tree-sitter scratch_query_cursor leaks native memory per language
+    // (see #5547), and WASM linear memory never shrinks. Per-language workers
+    // prevent cross-language memory accumulation and allow per-language
+    // recycle intervals (complex grammars recycle more often).
+    interface LanguageWorkerState {
+      worker: import('worker_threads').Worker | null;
+      parseCount: number;
+    }
+
+    const languageWorkers = new Map<Language, LanguageWorkerState>();
     let nextId = 0;
-    let workerParseCount = 0;
     const pendingParses = new Map<number, {
       resolve: (result: ExtractionResult) => void;
       reject: (err: Error) => void;
       timer: ReturnType<typeof setTimeout>;
+      language: Language;
     }>();
+
+    function rejectPendingForLanguage(language: Language, reason: string): void {
+      for (const [id, pending] of pendingParses) {
+        if (pending.language === language) {
+          clearTimeout(pending.timer);
+          pendingParses.delete(id);
+          pending.reject(new Error(reason));
+        }
+      }
+    }
 
     function rejectAllPending(reason: string): void {
       for (const [id, pending] of pendingParses) {
@@ -513,7 +609,7 @@ export class ExtractionOrchestrator {
       }
     }
 
-    function attachWorkerHandlers(w: import('worker_threads').Worker): void {
+    function attachWorkerHandlers(w: import('worker_threads').Worker, language: Language): void {
       w.on('message', (msg: { type: string; id?: number; result?: ExtractionResult }) => {
         if (msg.type === 'parse-result' && msg.id !== undefined) {
           const pending = pendingParses.get(msg.id);
@@ -526,57 +622,57 @@ export class ExtractionOrchestrator {
       });
 
       w.on('error', (err) => {
-        logWarn('Parse worker error', { error: err.message });
-        rejectAllPending(`Worker error: ${err.message}`);
+        logWarn(`Parse worker error (${language})`, { error: err.message });
+        rejectPendingForLanguage(language, `Worker error: ${err.message}`);
       });
 
       w.on('exit', (code) => {
-        if (code !== 0 && pendingParses.size > 0) {
-          logWarn('Parse worker exited unexpectedly', { code });
-          rejectAllPending(`Worker exited with code ${code}`);
+        if (code !== 0) {
+          logWarn(`Parse worker exited unexpectedly (${language})`, { code });
+          rejectPendingForLanguage(language, `Worker exited with code ${code}`);
         }
-        // Clear reference so we know to respawn, reset count so
-        // the fresh worker gets a full cycle before recycling.
-        if (parseWorker === w) {
-          parseWorker = null;
-          workerParseCount = 0;
+        const state = languageWorkers.get(language);
+        if (state && state.worker === w) {
+          state.worker = null;
+          state.parseCount = 0;
         }
       });
     }
 
-    async function ensureWorker(): Promise<import('worker_threads').Worker> {
-      if (parseWorker) return parseWorker;
-      log('Spawning new parse worker...');
-      parseWorker = new WorkerClass!(parseWorkerPath);
-      attachWorkerHandlers(parseWorker);
+    async function ensureWorker(language: Language): Promise<import('worker_threads').Worker> {
+      let state = languageWorkers.get(language);
+      if (state?.worker) return state.worker;
 
-      // Load grammars in the new worker
+      log(`Spawning new parse worker for ${language}...`);
+      const worker = new WorkerClass!(parseWorkerPath, { resourceLimits: WORKER_RESOURCE_LIMITS });
+      attachWorkerHandlers(worker, language);
+
+      // Load only this language's grammar (lighter WASM footprint)
       await new Promise<void>((resolve, reject) => {
-        parseWorker!.once('message', (msg: { type: string }) => {
+        worker.once('message', (msg: { type: string }) => {
           if (msg.type === 'grammars-loaded') resolve();
           else reject(new Error(`Unexpected message: ${msg.type}`));
         });
-        parseWorker!.postMessage({ type: 'load-grammars', languages: neededLanguages });
+        worker.postMessage({ type: 'load-grammars', languages: [language] });
       });
 
-      return parseWorker;
-    }
-
-    if (WorkerClass) {
-      await ensureWorker();
+      state = { worker, parseCount: 0 };
+      languageWorkers.set(language, state);
+      return worker;
     }
 
     /**
-     * Recycle the worker thread to reclaim WASM memory.
+     * Recycle a language's worker thread to reclaim WASM memory.
      * Terminates the current worker and clears the reference so
      * ensureWorker() will spawn a fresh one on the next call.
      */
-    function recycleWorker(): void {
-      if (!parseWorker) return;
-      log(`Recycling worker after ${workerParseCount} parses (heap: ${Math.round(process.memoryUsage().rss / 1024 / 1024)}MB RSS)`);
-      const w = parseWorker;
-      parseWorker = null;
-      workerParseCount = 0;
+    function recycleWorker(language: Language): void {
+      const state = languageWorkers.get(language);
+      if (!state?.worker) return;
+      log(`Recycling ${language} worker after ${state.parseCount} parses (heap: ${Math.round(process.memoryUsage().rss / 1024 / 1024)}MB RSS)`);
+      const w = state.worker;
+      state.worker = null;
+      state.parseCount = 0;
       // Fire-and-forget: worker.terminate() can hang if WASM is stuck
       w.terminate().catch(() => {});
     }
@@ -587,16 +683,19 @@ export class ExtractionOrchestrator {
         return extractFromSource(filePath, content, detectLanguage(filePath, content));
       }
 
+      const language = detectLanguage(filePath, content);
+
       // Recycle the worker before the next parse if we've hit the threshold.
-      // This destroys the WASM linear memory (which can grow but never shrink)
-      // and starts a fresh worker with a clean heap.
-      if (workerParseCount >= WORKER_RECYCLE_INTERVAL) {
-        await recycleWorker();
+      const recycleInterval = getRecycleInterval(language);
+      const state = languageWorkers.get(language);
+      if (state && state.parseCount >= recycleInterval) {
+        recycleWorker(language);
       }
 
-      const worker = await ensureWorker();
+      const worker = await ensureWorker(language);
       const id = nextId++;
-      workerParseCount++;
+      const currentState = languageWorkers.get(language)!;
+      currentState.parseCount++;
 
       // Scale timeout for large files: base 10s + 10s per 100KB
       const timeoutMs = PARSE_TIMEOUT_MS + Math.floor(content.length / 100_000) * 10_000;
@@ -604,23 +703,27 @@ export class ExtractionOrchestrator {
       return new Promise<ExtractionResult>((resolve, reject) => {
         const timer = setTimeout(() => {
           pendingParses.delete(id);
-          log(`TIMEOUT: ${filePath} exceeded ${timeoutMs}ms — killing worker`);
-          // Reject FIRST — worker.terminate() can hang if WASM is stuck
-          parseWorker = null;
-          workerParseCount = 0;
+          log(`TIMEOUT: ${filePath} exceeded ${timeoutMs}ms — killing ${language} worker`);
+          const s = languageWorkers.get(language);
+          if (s) {
+            s.worker = null;
+            s.parseCount = 0;
+          }
           reject(new Error(`Parse timed out after ${timeoutMs}ms`));
           // Fire-and-forget: kill the stuck worker in the background
           worker.terminate().catch(() => {});
         }, timeoutMs);
 
-        pendingParses.set(id, { resolve, reject, timer });
+        pendingParses.set(id, { resolve, reject, timer, language });
         worker.postMessage({ type: 'parse', id, filePath, content });
       });
     }
 
     for (let i = 0; i < files.length; i += FILE_IO_BATCH_SIZE) {
       if (signal?.aborted) {
-        if (parseWorker) (parseWorker as import('worker_threads').Worker).terminate().catch(() => {});
+        for (const [, s] of languageWorkers) {
+          if (s.worker) s.worker.terminate().catch(() => {});
+        }
         return {
           success: false,
           filesIndexed,
@@ -656,7 +759,9 @@ export class ExtractionOrchestrator {
       // Send to worker for parsing, store results on main thread
       for (const { filePath, content, stats, error } of fileContents) {
         if (signal?.aborted) {
-          if (parseWorker) (parseWorker as import('worker_threads').Worker).terminate().catch(() => {});
+          for (const [, s] of languageWorkers) {
+            if (s.worker) s.worker.terminate().catch(() => {});
+          }
           return {
             success: false,
             filesIndexed,
@@ -762,9 +867,6 @@ export class ExtractionOrchestrator {
         const filePath = errEntry.filePath!;
         if (signal?.aborted) break;
 
-        // Fresh worker for every retry — maximum WASM headroom
-        recycleWorker();
-
         let content: string;
         try {
           const fullPath = validatePathWithinRoot(this.rootDir, filePath);
@@ -773,6 +875,10 @@ export class ExtractionOrchestrator {
         } catch {
           continue;
         }
+
+        // Fresh worker for every retry — maximum WASM headroom
+        const language = detectLanguage(filePath, content);
+        recycleWorker(language);
 
         let result: ExtractionResult;
         try {
@@ -783,7 +889,6 @@ export class ExtractionOrchestrator {
         }
 
         if (result.nodes.length > 0 || result.errors.length === 0) {
-          const language = detectLanguage(filePath, content);
           const stats = await fsp.stat(path.join(this.rootDir, filePath));
           this.storeExtractionResult(filePath, content, language, stats, result);
 
@@ -808,8 +913,6 @@ export class ExtractionOrchestrator {
           const filePath = errEntry.filePath!;
           if (signal?.aborted) break;
 
-          recycleWorker();
-
           let fullContent: string;
           try {
             const fullPath = validatePathWithinRoot(this.rootDir, filePath);
@@ -819,12 +922,13 @@ export class ExtractionOrchestrator {
             continue;
           }
 
+          const language = detectLanguage(filePath, fullContent);
+          recycleWorker(language);
+
           // Strip lines that are entirely comments (preserving line numbers
-          // by replacing with empty lines so node positions stay correct)
-          const stripped = fullContent
-            .split('\n')
-            .map(line => /^\s*\/\//.test(line) ? '' : line)
-            .join('\n');
+          // by replacing with empty lines so node positions stay correct).
+          // Handles //, ///, /* ... */ block comments, and # hash comments.
+          const stripped = stripComments(fullContent, language);
 
           let result: ExtractionResult;
           try {
@@ -834,7 +938,6 @@ export class ExtractionOrchestrator {
           }
 
           if (result.nodes.length > 0 || result.errors.length === 0) {
-            const language = detectLanguage(filePath, fullContent);
             const stats = await fsp.stat(path.join(this.rootDir, filePath));
             this.storeExtractionResult(filePath, fullContent, language, stats, result);
 
@@ -850,10 +953,10 @@ export class ExtractionOrchestrator {
       }
     }
 
-    // Shut down parse worker and clear any pending timers
+    // Shut down all language workers and clear any pending timers
     rejectAllPending('Indexing complete');
-    if (parseWorker) {
-      (parseWorker as import('worker_threads').Worker).terminate().catch(() => {});
+    for (const [, s] of languageWorkers) {
+      if (s.worker) s.worker.terminate().catch(() => {});
     }
 
     return {

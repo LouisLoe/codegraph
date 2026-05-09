@@ -1,8 +1,8 @@
-import type { C4Model, FlowModel, SequenceModel, LayeredModel, ArchitectureOptions } from './types';
+import type { ArchitectureOptions } from './types';
 import { ArchitectureDetector } from './detector';
 import { Aggregator, AggregationContext } from './aggregator';
-import { renderMermaid } from './mermaid';
-import { renderAscii } from './ascii';
+import { generateArchitectureD2, generateFlowD2, generateSequenceD2 } from './d2-generator';
+import { renderD2, D2OutputFormat } from './d2-renderer';
 
 export class ArchitectureBuilder {
   private detector: ArchitectureDetector;
@@ -17,56 +17,57 @@ export class ArchitectureBuilder {
     this.aggregator = new Aggregator(projectRoot, ctx);
   }
 
-  build(options: ArchitectureOptions): C4Model | FlowModel | SequenceModel | LayeredModel {
+  buildD2(options: ArchitectureOptions): string {
     const scope = options.scope ?? '.';
-    const depth = options.depth ?? 3;
-    const maxNodes = options.maxNodes ?? 50;
+    const depth = options.depth ?? 7;
+    const maxNodes = options.maxNodes ?? 80;
     const entryPoint = options.entryPoint ?? '';
+    const projectRoot = this.aggregator.getProjectRoot();
+
+    const detection = this.detector.detect();
 
     switch (options.view) {
-      case 'context': {
-        const detection = this.detector.detect();
-        const model = this.aggregator.buildContextView(detection);
-        model.detection = detection;
-        return model;
-      }
-      case 'container': {
-        const detection = this.detector.detect();
-        const model = this.aggregator.buildContainerView(detection);
-        model.detection = detection;
-        return model;
-      }
-      case 'component': {
-        const detection = this.detector.detect();
-        const model = this.aggregator.buildComponentView(scope, maxNodes, detection);
-        model.detection = detection;
-        return model;
-      }
-      case 'code': {
-        const detection = this.detector.detect();
-        const model = this.aggregator.buildCodeView(scope, maxNodes, detection);
-        model.detection = detection;
-        return model;
-      }
+      case 'context':
+      case 'container':
+      case 'component':
+      case 'code':
+      case 'layered':
+        return generateArchitectureD2(
+          projectRoot,
+          this.aggregator.getContext(),
+          detection,
+          { scope, depth, maxNodes }
+        );
       case 'flow':
-        return this.aggregator.buildFlowView(entryPoint, depth, maxNodes);
+        return generateFlowD2(
+          projectRoot,
+          this.aggregator.getContext(),
+          { entryPoint, depth, maxNodes }
+        );
       case 'sequence':
-        return this.aggregator.buildSequenceView(entryPoint, depth, maxNodes);
-      case 'layered': {
-        const detection = this.detector.detect();
-        return this.aggregator.buildLayeredView(scope, maxNodes, detection);
-      }
+        return generateSequenceD2(
+          projectRoot,
+          this.aggregator.getContext(),
+          { entryPoint, depth, maxNodes }
+        );
+      default:
+        return generateArchitectureD2(
+          projectRoot,
+          this.aggregator.getContext(),
+          detection,
+          { scope, depth, maxNodes }
+        );
     }
   }
 }
 
 export function formatArchitectureOutput(
-  model: C4Model | FlowModel | SequenceModel | LayeredModel,
-  format: 'mermaid' | 'json' | 'ascii'
+  d2Source: string,
+  format: 'ascii' | 'd2' | 'svg' | 'png' | 'json'
 ): string {
-  if (format === 'json') return JSON.stringify(model, null, 2);
-  if (format === 'ascii') return renderAscii(model);
-  return renderMermaid(model);
+  if (format === 'd2') return d2Source;
+  if (format === 'json') return JSON.stringify({ d2: d2Source }, null, 2);
+  return renderD2(d2Source, { format: format as D2OutputFormat });
 }
 
 export type * from './types';

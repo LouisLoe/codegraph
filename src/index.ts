@@ -894,9 +894,9 @@ export class CodeGraph {
 
   getArchitecture(options: ArchitectureOptions): string {
     const builder = this.getArchitectureBuilder();
-    const model = builder.build(options);
-    const format = options.format ?? 'mermaid';
-    return formatArchitectureOutput(model, format);
+    const d2Source = builder.buildD2(options);
+    const format = options.format ?? 'ascii';
+    return formatArchitectureOutput(d2Source, format as any);
   }
 
   /**

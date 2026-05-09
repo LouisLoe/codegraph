@@ -1258,13 +1258,13 @@ program
 
 program
   .command('architecture')
-  .description('Generate C4 architecture diagrams')
+  .description('Generate architecture diagrams using D2')
   .requiredOption('-v, --view <view>', 'View: context|container|component|code|flow|sequence|layered')
   .option('-s, --scope <path>', 'Module path for component/code views')
   .option('-e, --entry-point <symbol>', 'Entry point for flow/sequence views')
-  .option('-d, --depth <number>', 'Traversal depth', '7')
+  .option('-d, --depth <number>', 'Traversal depth (default: 5)', '5')
   .option('-n, --max-nodes <number>', 'Max elements in diagram', '50')
-  .option('-f, --format <format>', 'Output format: ascii|mermaid|json', 'ascii')
+  .option('-f, --format <format>', 'Output format: ascii|d2|svg|png|json', 'ascii')
   .option('-p, --path <path>', 'Project path')
   .action(async (options: {
     view: string;
@@ -1288,10 +1288,10 @@ program
 
       const result = cg.getArchitecture({
         view: options.view as any,
-        format: (options.format as 'mermaid' | 'json' | 'ascii') || 'ascii',
+        format: (options.format as 'ascii' | 'd2' | 'svg' | 'png' | 'json') || 'ascii',
         scope: options.scope,
         entryPoint: options.entryPoint,
-        depth: parseInt(options.depth || '7', 10),
+        depth: parseInt(options.depth || '5', 10),
         maxNodes: parseInt(options.maxNodes || '50', 10),
       });
 

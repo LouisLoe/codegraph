@@ -1,112 +1,4 @@
-export type C4ViewLevel = 'context' | 'container' | 'component' | 'code';
-export type C4SupplementaryView = 'flow' | 'sequence';
-export type C4ExtendedView = 'layered';
-export type C4View = C4ViewLevel | C4SupplementaryView | C4ExtendedView;
-
-export type C4ElementKind =
-  | 'person'
-  | 'external_system'
-  | 'system'
-  | 'container'
-  | 'component'
-  | 'code_element';
-
-export interface C4Model {
-  level: C4ViewLevel;
-  title: string;
-  elements: C4Element[];
-  relationships: C4Relationship[];
-  metadata: C4Metadata;
-  detection?: DetectionResult;
-}
-
-export interface C4Element {
-  id: string;
-  name: string;
-  kind: C4ElementKind;
-  description: string;
-  technology?: string;
-  path?: string;
-  nodeCount?: number;
-  publicAPI?: string[];
-  layer?: string;
-  layerOrder?: number;
-  subSteps?: string[];
-  output?: string;
-}
-
-export interface C4Relationship {
-  source: string;
-  target: string;
-  label: string;
-  weight: number;
-  connectorLabel?: string;
-}
-
-export interface C4Metadata {
-  projectRoot: string;
-  totalNodes: number;
-  totalEdges: number;
-  generatedAt: number;
-}
-
-export interface FlowModel {
-  entryPoint: string;
-  steps: FlowStep[];
-}
-
-export interface FlowStep {
-  id: string;
-  name: string;
-  kind: string;
-  filePath: string;
-  calls: string[];
-}
-
-export interface SequenceModel {
-  participants: SequenceParticipant[];
-  messages: SequenceMessage[];
-}
-
-export interface SequenceParticipant {
-  id: string;
-  name: string;
-  kind: 'module' | 'class';
-  path: string;
-}
-
-export interface SequenceMessage {
-  from: string;
-  to: string;
-  label: string;
-  order: number;
-}
-
-export interface LayeredModel {
-  title: string;
-  layers: LayerInfo[];
-  layerRelationships: LayerRelationship[];
-  metadata: C4Metadata;
-}
-
-export interface LayerInfo {
-  name: string;
-  technology?: string;
-  elements: LayerElement[];
-  output?: string;
-}
-
-export interface LayerElement {
-  name: string;
-  items: string[];
-}
-
-export interface LayerRelationship {
-  fromLayer: string;
-  toLayer: string;
-  label: string;
-  connectorLabel?: string;
-}
+export type C4View = 'context' | 'container' | 'component' | 'code' | 'flow' | 'sequence' | 'layered';
 
 export interface ArchitectureOptions {
   view: C4View;
@@ -114,7 +6,7 @@ export interface ArchitectureOptions {
   entryPoint?: string;
   depth?: number;
   maxNodes?: number;
-  format?: 'mermaid' | 'json' | 'ascii';
+  format?: 'ascii' | 'd2' | 'svg' | 'png' | 'json';
 }
 
 export type PackageEcosystem =
