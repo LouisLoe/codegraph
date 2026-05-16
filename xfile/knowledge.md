@@ -28,6 +28,10 @@
 
 - **Zig receiver.method 解析可信度**：未知 receiver 的 Zig 方法调用不能按全局方法名 fallback 解析，否则 `b.step`（`*std.Build`）会误连到项目内 `Statement.step`。只有 import alias、明确类型名或局部类型推断给出的 candidates 才可解析 receiver method。
 
+- **Zig local 解析边界**：`local_const` / `local_variable` 禁止跨文件 exact-match 解析。`allocator`、`writer`、`config`、`id` 这类局部名跨文件同名概率极高，跨文件连边会污染 impact analysis。
+
+- **Zig external 链式调用**：`std.*`、`builtin.*`、`c.*` 链式调用必须以 root 建模为 `external_module` 并记录 `external_call` / `external_reference`，不能退化成最后一段（如 `info`、`now`）再做项目内 exact-match。
+
 - **Zig test/comptime 作用域**：`test_declaration` 和 `comptime_statement` 必须建 `test_block` / `comptime_block` 作用域节点，并通过 function-body walker 处理内部变量；不能直接 `visitNode` block children，否则 `variable_declaration` 会先走 type_alias 分支。
 
 - **Node 24 + web-tree-sitter OOM**：Node 24.9.0 + web-tree-sitter 0.25.10 在多语言索引时 V8 Zone OOM 崩溃。根因是 tree-sitter #5547（`scratch_query_cursor` native 内存泄漏），V8 13.6 的 CppHeap 所有权变更和 Sandbox 1TB 虚拟地址空间预留可能加剧。JSDoc 注释中不能写 `*/`（会被当作注释结束符）。

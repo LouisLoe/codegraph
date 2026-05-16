@@ -457,6 +457,15 @@ export class ReferenceResolver {
    * Resolve a single reference
    */
   resolveOne(ref: UnresolvedRef): ResolvedRef | null {
+    if (
+      ref.referenceKind === 'calls_unresolved' ||
+      ref.referenceKind === 'references_unresolved' ||
+      ref.referenceKind === 'external_call' ||
+      ref.referenceKind === 'external_reference'
+    ) {
+      return null;
+    }
+
     // Skip built-in/external references
     if (this.isBuiltInOrExternal(ref)) {
       return null;

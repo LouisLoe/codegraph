@@ -27,6 +27,8 @@ const ZIG_BUILTIN_TYPES = new Set([
   'f16', 'f32', 'f64', 'f80', 'f128', 'c_int', 'c_uint', 'c_long', 'c_ulong',
 ]);
 
+const ZIG_EXTERNAL_ROOTS = new Set(['std', 'builtin', 'c']);
+
 function summarizeInitializer(node: SyntaxNode, source: string): string | undefined {
   const text = getNodeText(node, source);
   const eqIndex = text.indexOf('=');
@@ -81,6 +83,10 @@ function inferDeclType(node: SyntaxNode, source: string): string | undefined {
 
   const initCall = text.match(/=\s*(?:try\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\.)*([A-Z][A-Za-z0-9_]*)\.init\s*\(/);
   if (initCall?.[1]) return initCall[1];
+
+  if (/=\s*(?:try\s+)?[A-Za-z_][A-Za-z0-9_.]*\.prepareStatement\s*\(/.test(text)) {
+    return 'Statement';
+  }
 
   const structLiteral = text.match(/=\s*(?:try\s+)?([A-Z][A-Za-z0-9_]*)\s*\{/);
   if (structLiteral?.[1]) return structLiteral[1];
@@ -192,7 +198,7 @@ export const zigExtractor: LanguageExtractor = {
     const source = ctx.source;
     const fromNodeId = ctx.nodeStack[ctx.nodeStack.length - 1];
 
-    const addRef = (referenceName: string, referenceKind: 'references' | 'instantiates', posNode: SyntaxNode, candidates?: string[]) => {
+    const addRef = (referenceName: string, referenceKind: 'references' | 'instantiates' | 'external_reference' | 'references_unresolved', posNode: SyntaxNode, candidates?: string[]) => {
       if (!fromNodeId || !referenceName || ZIG_BUILTIN_TYPES.has(referenceName)) return;
       ctx.addUnresolvedReference({
         fromNodeId,
@@ -201,6 +207,19 @@ export const zigExtractor: LanguageExtractor = {
         line: posNode.startPosition.row + 1,
         column: posNode.startPosition.column,
         candidates,
+      });
+    };
+
+    const addExternalEdge = (rootName: string, kind: 'external_call' | 'external_reference', posNode: SyntaxNode) => {
+      if (!fromNodeId) return;
+      const external = ctx.createNode('external_module', rootName, posNode);
+      if (!external) return;
+      ctx.addEdge({
+        source: fromNodeId,
+        target: external.id,
+        kind,
+        line: posNode.startPosition.row + 1,
+        column: posNode.startPosition.column,
       });
     };
 
@@ -262,7 +281,7 @@ export const zigExtractor: LanguageExtractor = {
 
       if (builtinName === '@import') {
         const moduleName = findBuiltinStringArg(node, source);
-        if (moduleName === 'std' || moduleName === 'builtin') {
+        if (moduleName && ZIG_EXTERNAL_ROOTS.has(moduleName)) {
           const external = ctx.createNode('external_module', moduleName, node, { signature: getNodeText(node, source).trim() });
           if (external && fromNodeId) {
             ctx.addEdge({
@@ -332,9 +351,13 @@ export const zigExtractor: LanguageExtractor = {
       if (receiver?.type === 'identifier' && member?.type === 'identifier') {
         const receiverName = getNodeText(receiver, source);
         const memberName = getNodeText(member, source);
+        if (ZIG_EXTERNAL_ROOTS.has(receiverName)) {
+          addExternalEdge(receiverName, 'external_reference', receiver);
+          return false;
+        }
         const receiverType = ctx.getLocalType(receiverName);
         addRef(receiverName, 'references', receiver);
-        addRef(`${receiverName}.${memberName}`, 'references', member, receiverType ? [
+        addRef(`${receiverName}.${memberName}`, receiverType ? 'references' : 'references_unresolved', member, receiverType ? [
           `${receiverType}.${memberName}`,
           `${receiverType}::${memberName}`,
         ] : undefined);

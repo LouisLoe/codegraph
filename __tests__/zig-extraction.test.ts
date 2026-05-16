@@ -57,4 +57,25 @@ pub fn readPid() void {
     expect(result.edges.some((e) => e.source === cImport?.id && e.target === header?.id && e.kind === 'c_include')).toBe(true);
     expect(result.edges.some((e) => e.source === comptime?.id && e.target === x?.id && e.kind === 'contains')).toBe(true);
   });
+
+  it('should keep std chains external and unknown receiver calls unresolved', () => {
+    const code = `
+const std = @import("std");
+
+pub fn run(writer: anytype) !void {
+    std.log.info("hello", .{});
+    try writer.flush();
+}
+`;
+    const result = extractFromSource('src/logging.zig', code);
+
+    const run = result.nodes.find((n) => n.kind === 'function' && n.name === 'run');
+    const std = result.nodes.find((n) => n.kind === 'external_module' && n.name === 'std');
+
+    expect(std?.id).toBe('external_module:std');
+    expect(result.unresolvedReferences.some((r) => r.referenceKind === 'calls' && r.referenceName === 'info')).toBe(false);
+    expect(result.edges.some((e) => e.source === run?.id && e.target === std?.id && e.kind === 'external_call')).toBe(true);
+    expect(result.unresolvedReferences.some((r) => r.referenceKind === 'calls_unresolved' && r.referenceName === 'writer.flush')).toBe(true);
+    expect(result.unresolvedReferences.some((r) => r.referenceKind === 'references_unresolved' && r.referenceName === 'writer.flush')).toBe(true);
+  });
 });

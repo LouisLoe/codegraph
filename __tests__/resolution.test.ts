@@ -492,6 +492,45 @@ const cli = @import("cli/cli.zig");
       expect(result).toBeNull();
     });
 
+    it('should not resolve Zig references to cross-file local variables', () => {
+      const allocator: Node = {
+        id: 'local_const:core/src/core/config.zig:allocator:10',
+        kind: 'local_const',
+        name: 'allocator',
+        qualifiedName: 'loadConfig::allocator',
+        filePath: 'core/src/core/config.zig',
+        language: 'zig',
+        startLine: 10,
+        endLine: 10,
+        startColumn: 0,
+        endColumn: 0,
+        updatedAt: Date.now(),
+      };
+      const context: ResolutionContext = {
+        getNodesInFile: () => [allocator],
+        getNodesByName: (name) => name === 'allocator' ? [allocator] : [],
+        getNodesByLowerName: () => [],
+        getNodesByQualifiedName: () => [],
+        getNodesByKind: () => [],
+        fileExists: () => false,
+        readFile: () => null,
+        getProjectRoot: () => '/project',
+        getAllFiles: () => [],
+      };
+
+      const result = matchReference({
+        fromNodeId: 'function:core/src/analyzers/findings.zig:deinit:1',
+        referenceName: 'allocator',
+        referenceKind: 'references',
+        line: 42,
+        column: 11,
+        filePath: 'core/src/analyzers/findings.zig',
+        language: 'zig',
+      }, context);
+
+      expect(result).toBeNull();
+    });
+
     it('should resolve Zig receiver calls when local type inference supplies candidates', () => {
       const findNeurons: Node = {
         id: 'method:src/storage/sqlite_store.zig:SqliteGraphStore.findNeurons:1',

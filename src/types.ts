@@ -61,6 +61,9 @@ export type EdgeKind =
   | 'implements'      // Class implements interface
   | 'references'      // Generic reference to another symbol
   | 'calls_unresolved'// Deliberately unresolved call; receiver/type confidence is too low
+  | 'references_unresolved'// Deliberately unresolved reference; scope/type confidence is too low
+  | 'external_call'   // Call into an external module/library
+  | 'external_reference'// Reference into an external module/library
   | 'type_of'         // Variable/parameter has type
   | 'returns'         // Function returns type
   | 'instantiates'    // Creates instance of class

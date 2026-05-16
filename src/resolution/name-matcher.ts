@@ -7,6 +7,16 @@
 import { Node } from '../types';
 import { UnresolvedRef, ResolvedRef, ResolutionContext } from './types';
 
+const LOCAL_NODE_KINDS = new Set(['local_const', 'local_variable']);
+
+function isCrossFileLocal(ref: UnresolvedRef, node: Node): boolean {
+  return LOCAL_NODE_KINDS.has(node.kind) && node.filePath !== ref.filePath;
+}
+
+function filterIllegalLocalCandidates(ref: UnresolvedRef, candidates: Node[]): Node[] {
+  return candidates.filter((candidate) => !isCrossFileLocal(ref, candidate));
+}
+
 /**
  * Try to resolve a path-like reference (e.g., "snippets/drawer-menu.liquid")
  * by matching the filename against file nodes.
@@ -69,7 +79,7 @@ export function matchByExactName(
   ref: UnresolvedRef,
   context: ResolutionContext
 ): ResolvedRef | null {
-  const candidates = context.getNodesByName(ref.referenceName);
+  const candidates = filterIllegalLocalCandidates(ref, context.getNodesByName(ref.referenceName));
 
   if (candidates.length === 0) {
     return null;
@@ -115,7 +125,7 @@ export function matchByQualifiedName(
     return null;
   }
 
-  const candidates = context.getNodesByQualifiedName(ref.referenceName);
+  const candidates = filterIllegalLocalCandidates(ref, context.getNodesByQualifiedName(ref.referenceName));
 
   if (candidates.length === 1) {
     return {
@@ -130,7 +140,7 @@ export function matchByQualifiedName(
   const parts = ref.referenceName.split(/[:.]/);
   const lastName = parts[parts.length - 1];
   if (lastName) {
-    const partialCandidates = context.getNodesByName(lastName);
+    const partialCandidates = filterIllegalLocalCandidates(ref, context.getNodesByName(lastName));
     for (const candidate of partialCandidates) {
       if (candidate.qualifiedName.endsWith(ref.referenceName)) {
         return {
@@ -181,7 +191,7 @@ export function matchMethodCall(
 
       const receiverType = candidateName.split(/[.:]/)[0];
       if (!receiverType) continue;
-      const methods = context.getNodesByName(methodName).filter(
+      const methods = filterIllegalLocalCandidates(ref, context.getNodesByName(methodName)).filter(
         (n) =>
           n.kind === 'method' &&
           n.name === methodName &&
@@ -200,7 +210,7 @@ export function matchMethodCall(
   }
 
   // Strategy 1: Direct class name match (existing logic)
-  const classCandidates = context.getNodesByName(objectOrClass!);
+  const classCandidates = filterIllegalLocalCandidates(ref, context.getNodesByName(objectOrClass!));
 
   for (const classNode of classCandidates) {
     if (classNode.kind === 'class' || classNode.kind === 'struct' || classNode.kind === 'interface') {
@@ -238,7 +248,7 @@ export function matchMethodCall(
   // e.g., "permissionEngine" → look for classes containing "PermissionEngine"
   const capitalizedReceiver = objectOrClass!.charAt(0).toUpperCase() + objectOrClass!.slice(1);
   if (capitalizedReceiver !== objectOrClass) {
-    const fuzzyClassCandidates = context.getNodesByName(capitalizedReceiver);
+    const fuzzyClassCandidates = filterIllegalLocalCandidates(ref, context.getNodesByName(capitalizedReceiver));
     for (const classNode of fuzzyClassCandidates) {
       if (classNode.kind === 'class' || classNode.kind === 'struct' || classNode.kind === 'interface') {
         // Skip cross-language class matches
@@ -268,7 +278,7 @@ export function matchMethodCall(
   // name similarity with the containing class. Handles abbreviated variable
   // names like permissionEngine → PermissionRuleEngine.
   if (methodName) {
-    const methodCandidates = context.getNodesByName(methodName!);
+    const methodCandidates = filterIllegalLocalCandidates(ref, context.getNodesByName(methodName!));
     const methods = methodCandidates.filter(
       (n) => n.kind === 'method' && n.name === methodName
     );
@@ -449,7 +459,7 @@ export function matchFuzzy(
   const lowerName = ref.referenceName.toLowerCase();
 
   // Use pre-built lowercase index for O(1) lookup instead of scanning all nodes
-  const candidates = context.getNodesByLowerName(lowerName);
+  const candidates = filterIllegalLocalCandidates(ref, context.getNodesByLowerName(lowerName));
 
   // Filter to callable kinds only (function, method, class)
   const callableKinds = new Set(['function', 'method', 'class']);

@@ -413,15 +413,21 @@ export class TreeSitterExtractor {
       return null;
     }
 
-    const id = generateNodeId(this.filePath, kind, name, node.startPosition.row + 1);
+    const isGlobalExternalModule = kind === 'external_module';
+    const id = isGlobalExternalModule
+      ? `external_module:${name}`
+      : generateNodeId(this.filePath, kind, name, node.startPosition.row + 1);
+
+    const existing = this.nodeIdMap.get(id);
+    if (existing) return existing;
 
     const newNode: Node = {
       id,
       kind,
       name,
-      qualifiedName: this.buildQualifiedName(name),
-      filePath: this.filePath,
-      language: this.language,
+      qualifiedName: isGlobalExternalModule ? name : this.buildQualifiedName(name),
+      filePath: isGlobalExternalModule ? '<external>' : this.filePath,
+      language: isGlobalExternalModule ? 'unknown' : this.language,
       startLine: node.startPosition.row + 1,
       endLine: node.endPosition.row + 1,
       startColumn: node.startPosition.column,
@@ -434,7 +440,7 @@ export class TreeSitterExtractor {
     this.nodeIdMap.set(id, newNode);
 
     // Add containment edge from parent
-    if (this.nodeStack.length > 0) {
+    if (!isGlobalExternalModule && this.nodeStack.length > 0) {
       const parentId = this.nodeStack[this.nodeStack.length - 1];
       if (parentId) {
         this.edges.push({
@@ -517,6 +523,34 @@ export class TreeSitterExtractor {
       if (typeName) return typeName;
     }
     return undefined;
+  }
+
+  private getDottedExpressionRoot(node: SyntaxNode): string | undefined {
+    let current: SyntaxNode | null = node;
+    while (current) {
+      if (current.type === 'identifier' || current.type === 'simple_identifier') {
+        return getNodeText(current, this.source);
+      }
+
+      if (
+        current.type !== 'field_expression' &&
+        current.type !== 'member_expression' &&
+        current.type !== 'attribute' &&
+        current.type !== 'selector_expression' &&
+        current.type !== 'navigation_expression'
+      ) {
+        return undefined;
+      }
+
+      current = getChildByField(current, 'object')
+        || getChildByField(current, 'operand')
+        || current.namedChild(0);
+    }
+    return undefined;
+  }
+
+  private isZigExternalRoot(root: string | undefined): boolean {
+    return root === 'std' || root === 'builtin' || root === 'c';
   }
 
   /**
@@ -1480,7 +1514,21 @@ export class TreeSitterExtractor {
             // Skip self/this/cls as they don't aid resolution
             const receiver = getChildByField(func, 'object') || getChildByField(func, 'operand') || func.namedChild(0);
             const SKIP_RECEIVERS = new Set(['self', 'this', 'cls', 'super']);
-            if (receiver && (receiver.type === 'identifier' || receiver.type === 'simple_identifier')) {
+            if (this.language === 'zig') {
+              const root = this.getDottedExpressionRoot(func);
+              if (this.isZigExternalRoot(root)) {
+                calleeName = getNodeText(func, this.source);
+              } else if (receiver && (receiver.type === 'identifier' || receiver.type === 'simple_identifier')) {
+                const receiverName = getNodeText(receiver, this.source);
+                if (!SKIP_RECEIVERS.has(receiverName)) {
+                  calleeName = `${receiverName}.${methodName}`;
+                } else {
+                  calleeName = methodName;
+                }
+              } else {
+                calleeName = methodName;
+              }
+            } else if (receiver && (receiver.type === 'identifier' || receiver.type === 'simple_identifier')) {
               const receiverName = getNodeText(receiver, this.source);
               if (!SKIP_RECEIVERS.has(receiverName)) {
                 calleeName = `${receiverName}.${methodName}`;
@@ -1514,11 +1562,27 @@ export class TreeSitterExtractor {
         const receiverName = parts[0];
         const methodName = parts[parts.length - 1];
         const receiverType = receiverName ? this.getLocalType(receiverName) : undefined;
-        if (receiverType && methodName) {
+        if (this.isZigExternalRoot(receiverName)) {
+          ref.referenceKind = 'external_call';
+          if (receiverName) {
+            const external = this.createNode('external_module', receiverName, node);
+            if (external) {
+              this.edges.push({
+                source: callerId,
+                target: external.id,
+                kind: 'external_call',
+                line: node.startPosition.row + 1,
+                column: node.startPosition.column,
+              });
+            }
+          }
+        } else if (receiverType && methodName) {
           ref.candidates = [
             `${receiverType}.${methodName}`,
             `${receiverType}::${methodName}`,
           ];
+        } else {
+          ref.referenceKind = 'calls_unresolved';
         }
       }
 
