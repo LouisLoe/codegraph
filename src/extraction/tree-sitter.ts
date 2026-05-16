@@ -140,6 +140,7 @@ export class TreeSitterExtractor {
   private methodIndex: Map<string, string> | null = null; // lookup key → node ID for Pascal defProc lookup
   private nodeIdMap = new Map<string, Node>(); // O(1) lookup by node ID
   private localTypes = new Map<string, Map<string, string>>(); // scope node ID → local name → inferred receiver type
+  private localNames = new Map<string, Set<string>>(); // scope node ID → names that shadow global symbols
 
   constructor(filePath: string, source: string, language?: Language) {
     this.filePath = filePath;
@@ -495,6 +496,8 @@ export class TreeSitterExtractor {
       addEdge: (edge) => self.edges.push(edge),
       setLocalType: (name, typeName) => self.setLocalType(name, typeName),
       getLocalType: (name) => self.getLocalType(name),
+      setLocalName: (name) => self.setLocalName(name),
+      isLocalName: (name) => self.isLocalName(name),
       pushScope: (nodeId) => self.nodeStack.push(nodeId),
       popScope: () => self.nodeStack.pop(),
       get filePath() { return self.filePath; },
@@ -507,6 +510,7 @@ export class TreeSitterExtractor {
   private setLocalType(name: string, typeName: string): void {
     const scopeId = this.nodeStack[this.nodeStack.length - 1];
     if (!scopeId) return;
+    this.setLocalName(name);
     let scopeTypes = this.localTypes.get(scopeId);
     if (!scopeTypes) {
       scopeTypes = new Map<string, string>();
@@ -523,6 +527,26 @@ export class TreeSitterExtractor {
       if (typeName) return typeName;
     }
     return undefined;
+  }
+
+  private setLocalName(name: string): void {
+    const scopeId = this.nodeStack[this.nodeStack.length - 1];
+    if (!scopeId || !name) return;
+    let scopeNames = this.localNames.get(scopeId);
+    if (!scopeNames) {
+      scopeNames = new Set<string>();
+      this.localNames.set(scopeId, scopeNames);
+    }
+    scopeNames.add(name);
+  }
+
+  private isLocalName(name: string): boolean {
+    for (let i = this.nodeStack.length - 1; i >= 0; i--) {
+      const scopeId = this.nodeStack[i];
+      if (!scopeId) continue;
+      if (this.localNames.get(scopeId)?.has(name)) return true;
+    }
+    return false;
   }
 
   private getDottedExpressionRoot(node: SyntaxNode): string | undefined {
@@ -551,6 +575,12 @@ export class TreeSitterExtractor {
 
   private isZigExternalRoot(root: string | undefined): boolean {
     return root === 'std' || root === 'builtin' || root === 'c';
+  }
+
+  private isZigImportAlias(name: string | undefined): boolean {
+    if (!name) return false;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`\\b(?:const|var)\\s+${escaped}\\s*=\\s*@import\\s*\\(`).test(this.source);
   }
 
   /**
@@ -643,6 +673,7 @@ export class TreeSitterExtractor {
 
     // Push to stack and visit body
     this.nodeStack.push(funcNode.id);
+    this.extractor.enterFunctionScope?.(node, this.source, this.makeExtractorContext());
     const body = this.extractor.resolveBody?.(node, this.extractor.bodyField)
       ?? getChildByField(node, this.extractor.bodyField);
     if (body) {
@@ -773,6 +804,7 @@ export class TreeSitterExtractor {
 
     // Push to stack and visit body
     this.nodeStack.push(methodNode.id);
+    this.extractor.enterFunctionScope?.(node, this.source, this.makeExtractorContext());
     const body = this.extractor.resolveBody?.(node, this.extractor.bodyField)
       ?? getChildByField(node, this.extractor.bodyField);
     if (body) {
@@ -1518,6 +1550,8 @@ export class TreeSitterExtractor {
               const root = this.getDottedExpressionRoot(func);
               if (this.isZigExternalRoot(root)) {
                 calleeName = getNodeText(func, this.source);
+              } else if (this.isZigImportAlias(root)) {
+                calleeName = getNodeText(func, this.source);
               } else if (receiver && (receiver.type === 'identifier' || receiver.type === 'simple_identifier')) {
                 const receiverName = getNodeText(receiver, this.source);
                 if (!SKIP_RECEIVERS.has(receiverName)) {
@@ -1573,9 +1607,19 @@ export class TreeSitterExtractor {
                 kind: 'external_call',
                 line: node.startPosition.row + 1,
                 column: node.startPosition.column,
+                metadata: {
+                  name: calleeName,
+                  root: receiverName,
+                  member_path: receiverName && calleeName.startsWith(receiverName + '.')
+                    ? calleeName.slice(receiverName.length + 1)
+                    : '',
+                },
               });
             }
           }
+        } else if (this.isZigImportAlias(receiverName)) {
+          // Namespace imports like `const cli = @import("cli/cli.zig")` are
+          // resolved by the import resolver from the full `cli.run` path.
         } else if (receiverType && methodName) {
           ref.candidates = [
             `${receiverType}.${methodName}`,

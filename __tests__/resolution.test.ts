@@ -865,6 +865,55 @@ def bootstrap():
       );
       expect(callsToUserService).toHaveLength(0);
     });
+
+    it('resolves Zig import alias member calls to exported functions', async () => {
+      const srcDir = path.join(tempDir, 'src');
+      const cliDir = path.join(srcDir, 'cli');
+      const storageDir = path.join(srcDir, 'storage');
+      fs.mkdirSync(cliDir, { recursive: true });
+      fs.mkdirSync(storageDir, { recursive: true });
+
+      fs.writeFileSync(
+        path.join(cliDir, 'cli.zig'),
+        `pub fn run() !void {}
+`
+      );
+      fs.writeFileSync(
+        path.join(storageDir, 'sqlite_store.zig'),
+        `pub const SqliteGraphStore = struct {
+    pub fn init() SqliteGraphStore {
+        return .{};
+    }
+};
+`
+      );
+      fs.writeFileSync(
+        path.join(srcDir, 'main.zig'),
+        `const cli = @import("cli/cli.zig");
+const sqlite_store = @import("storage/sqlite_store.zig");
+
+pub fn main() !void {
+    try cli.run();
+    const store = sqlite_store.SqliteGraphStore.init();
+    _ = store;
+}
+`
+      );
+
+      cg = await CodeGraph.init(tempDir, { index: true });
+      cg.resolveReferences();
+
+      const run = cg.getNodesByKind('function').find((n) => n.name === 'run' && n.filePath === 'src/cli/cli.zig');
+      expect(run).toBeDefined();
+
+      const callers = cg.getCallers(run!.id);
+      expect(callers.some((c) => c.node.name === 'main' && c.node.filePath === 'src/main.zig')).toBe(true);
+
+      const init = cg.getNodesByKind('method').find((n) => n.name === 'init' && n.filePath === 'src/storage/sqlite_store.zig');
+      expect(init).toBeDefined();
+      const initCallers = cg.getCallers(init!.id);
+      expect(initCallers.some((c) => c.node.name === 'main' && c.node.filePath === 'src/main.zig')).toBe(true);
+    });
   });
 
   describe('Name Matcher: kind bias for new ref kinds', () => {

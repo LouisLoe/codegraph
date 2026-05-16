@@ -74,8 +74,55 @@ pub fn run(writer: anytype) !void {
 
     expect(std?.id).toBe('external_module:std');
     expect(result.unresolvedReferences.some((r) => r.referenceKind === 'calls' && r.referenceName === 'info')).toBe(false);
-    expect(result.edges.some((e) => e.source === run?.id && e.target === std?.id && e.kind === 'external_call')).toBe(true);
+    const externalCall = result.edges.find((e) => e.source === run?.id && e.target === std?.id && e.kind === 'external_call');
+    expect(externalCall).toBeDefined();
+    expect(externalCall?.metadata).toMatchObject({
+      name: 'std.log.info',
+      root: 'std',
+      member_path: 'log.info',
+    });
     expect(result.unresolvedReferences.some((r) => r.referenceKind === 'calls_unresolved' && r.referenceName === 'writer.flush')).toBe(true);
     expect(result.unresolvedReferences.some((r) => r.referenceKind === 'references_unresolved' && r.referenceName === 'writer.flush')).toBe(true);
+  });
+
+  it('should let Zig parameters and locals shadow global symbols', () => {
+    const code = `
+const std = @import("std");
+
+pub fn init() void {}
+
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
+    _ = io;
+}
+`;
+    const result = extractFromSource('src/main.zig', code);
+    const main = result.nodes.find((n) => n.kind === 'function' && n.name === 'main');
+
+    expect(main).toBeDefined();
+    expect(result.unresolvedReferences.some((r) => r.fromNodeId === main?.id && r.referenceName === 'init')).toBe(false);
+    expect(result.unresolvedReferences.some((r) => r.fromNodeId === main?.id && r.referenceKind === 'references_unresolved' && r.referenceName === 'init.io')).toBe(true);
+  });
+
+  it('should keep import alias member references resolvable and infer local receiver types', () => {
+    const code = `
+const cli = @import("cli/cli.zig");
+const sqlite_store = @import("storage/sqlite_store.zig");
+
+pub fn main() !void {
+    try cli.run();
+    var store = sqlite_store.SqliteGraphStore.init();
+    try store.findNeurons();
+}
+`;
+    const result = extractFromSource('src/main.zig', code);
+
+    expect(result.unresolvedReferences.some((r) => r.referenceKind === 'calls' && r.referenceName === 'cli.run')).toBe(true);
+    expect(result.unresolvedReferences.some((r) => r.referenceKind === 'references' && r.referenceName === 'cli.run')).toBe(true);
+    expect(result.unresolvedReferences.some((r) => r.referenceKind === 'calls' && r.referenceName === 'sqlite_store.SqliteGraphStore.init')).toBe(true);
+
+    const storeCall = result.unresolvedReferences.find((r) => r.referenceKind === 'calls' && r.referenceName === 'store.findNeurons');
+    expect(storeCall?.candidates).toContain('SqliteGraphStore.findNeurons');
+    expect(storeCall?.candidates).toContain('SqliteGraphStore::findNeurons');
   });
 });

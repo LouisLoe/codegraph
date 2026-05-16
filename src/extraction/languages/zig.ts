@@ -18,7 +18,7 @@
  */
 
 import { getNodeText, getChildByField } from '../tree-sitter-helpers';
-import type { LanguageExtractor } from '../tree-sitter-types';
+import type { ExtractorContext, LanguageExtractor } from '../tree-sitter-types';
 import type { Node as SyntaxNode } from 'web-tree-sitter';
 
 const ZIG_BUILTIN_TYPES = new Set([
@@ -58,6 +58,50 @@ function findBuiltinStringArg(node: SyntaxNode, source: string): string | undefi
 
 function firstIdentifier(node: SyntaxNode): SyntaxNode | undefined {
   return node.namedChildren.find(c => c.type === 'identifier' || c.type === 'type_identifier');
+}
+
+function dottedRoot(text: string): string | undefined {
+  const match = text.match(/^([A-Za-z_][A-Za-z0-9_]*)\b/);
+  return match?.[1];
+}
+
+function externalMetadata(rootName: string, fullPath: string): Record<string, unknown> {
+  const memberPath = fullPath.startsWith(rootName + '.') ? fullPath.slice(rootName.length + 1) : '';
+  return {
+    name: fullPath,
+    root: rootName,
+    member_path: memberPath,
+  };
+}
+
+function isImportAlias(name: string, source: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`\\b(?:const|var)\\s+${escaped}\\s*=\\s*@import\\s*\\(`).test(source);
+}
+
+function registerParameters(node: SyntaxNode, source: string, ctx: ExtractorContext): void {
+  const params = getChildByField(node, 'parameters') ?? node.namedChildren.find(c => c.type === 'parameters');
+  if (!params) return;
+
+  for (const param of params.namedChildren.filter(c => c.type === 'parameter')) {
+    const nameNode = firstIdentifier(param);
+    if (!nameNode) continue;
+
+    const name = getNodeText(nameNode, source);
+    ctx.setLocalName(name);
+
+    const typeName = inferDeclType(param, source);
+    if (typeName) {
+      ctx.setLocalType(name, typeName);
+      ctx.addUnresolvedReference({
+        fromNodeId: ctx.nodeStack[ctx.nodeStack.length - 1]!,
+        referenceName: typeName,
+        referenceKind: 'references',
+        line: param.startPosition.row + 1,
+        column: param.startPosition.column,
+      });
+    }
+  }
 }
 
 function receiverTypeName(typeText: string): string | undefined {
@@ -210,7 +254,7 @@ export const zigExtractor: LanguageExtractor = {
       });
     };
 
-    const addExternalEdge = (rootName: string, kind: 'external_call' | 'external_reference', posNode: SyntaxNode) => {
+    const addExternalEdge = (rootName: string, kind: 'external_call' | 'external_reference', posNode: SyntaxNode, fullPath = rootName) => {
       if (!fromNodeId) return;
       const external = ctx.createNode('external_module', rootName, posNode);
       if (!external) return;
@@ -220,6 +264,7 @@ export const zigExtractor: LanguageExtractor = {
         kind,
         line: posNode.startPosition.row + 1,
         column: posNode.startPosition.column,
+        metadata: externalMetadata(rootName, fullPath),
       });
     };
 
@@ -296,22 +341,11 @@ export const zigExtractor: LanguageExtractor = {
       }
     }
 
-    if (node.type === 'function_declaration') {
-      const params = getChildByField(node, 'parameters') ?? node.namedChildren.find(c => c.type === 'parameters');
-      if (params) {
-        for (const param of params.namedChildren.filter(c => c.type === 'parameter')) {
-          const nameNode = firstIdentifier(param);
-          const typeName = inferDeclType(param, source);
-          if (nameNode && typeName) {
-            addRef(typeName, 'references', param);
-          }
-        }
-      }
-      return false;
-    }
-
     if (node.type === 'variable_declaration') {
       const nameNode = firstIdentifier(node);
+      if (nameNode) {
+        ctx.setLocalName(getNodeText(nameNode, source));
+      }
       const typeName = inferDeclType(node, source);
       if (nameNode && typeName) {
         ctx.setLocalType(getNodeText(nameNode, source), typeName);
@@ -347,17 +381,22 @@ export const zigExtractor: LanguageExtractor = {
         return false;
       }
 
+      const rootName = dottedRoot(text);
+      if (rootName && ZIG_EXTERNAL_ROOTS.has(rootName)) {
+        addExternalEdge(rootName, 'external_reference', node, text);
+        return false;
+      }
+
       const receiver = node.namedChildren[0];
       if (receiver?.type === 'identifier' && member?.type === 'identifier') {
         const receiverName = getNodeText(receiver, source);
         const memberName = getNodeText(member, source);
-        if (ZIG_EXTERNAL_ROOTS.has(receiverName)) {
-          addExternalEdge(receiverName, 'external_reference', receiver);
-          return false;
-        }
         const receiverType = ctx.getLocalType(receiverName);
-        addRef(receiverName, 'references', receiver);
-        addRef(`${receiverName}.${memberName}`, receiverType ? 'references' : 'references_unresolved', member, receiverType ? [
+        const receiverIsImportAlias = isImportAlias(receiverName, source);
+        if (!ctx.isLocalName(receiverName) || receiverIsImportAlias) {
+          addRef(receiverName, 'references', receiver);
+        }
+        addRef(`${receiverName}.${memberName}`, receiverType || receiverIsImportAlias ? 'references' : 'references_unresolved', member, receiverType ? [
           `${receiverType}.${memberName}`,
           `${receiverType}::${memberName}`,
         ] : undefined);
@@ -366,6 +405,12 @@ export const zigExtractor: LanguageExtractor = {
     }
 
     return false;
+  },
+
+  enterFunctionScope: (node, source, ctx) => {
+    if (node.type === 'function_declaration') {
+      registerParameters(node, source, ctx);
+    }
   },
 
   extractVariables: (node, source) => {

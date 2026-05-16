@@ -34,6 +34,12 @@
 
 - **Zig test/comptime 作用域**：`test_declaration` 和 `comptime_statement` 必须建 `test_block` / `comptime_block` 作用域节点，并通过 function-body walker 处理内部变量；不能直接 `visitNode` block children，否则 `variable_declaration` 会先走 type_alias 分支。
 
+- **Zig scope-first 解析**：函数参数和局部变量必须通过 `enterFunctionScope`/`visitNode` 登记为 local name，再由成员表达式先查 local name，禁止把 `init.io` 里的参数 `init` 解析到跨文件/同文件全局函数。import alias 是例外，`cli.run` 必须保持普通 `calls`/`references`，交给 import resolver 解析到目标文件导出的 `run`。
+
+- **Zig import alias 多段成员解析**：`sqlite_store.SqliteGraphStore.init(...)` 这类调用要保留完整 callee path。resolver 对 namespace import 的 `memberName` 若包含 `.`，先定位目标文件里的容器符号（如 `SqliteGraphStore`），再匹配其 `qualifiedName` 下的末段方法（如 `init`）。
+
+- **Zig external path 元数据**：`std.log.info`、`std.json.parseFromSlice`、`c.sqlite3_open_v2` 等仍只连到全局唯一 `external_module` root，但 `external_call`/`external_reference` 边必须带 `metadata.name/root/member_path` 保存完整 API path，避免架构依赖图和 API 使用统计退化成只有 `std`/`c`。
+
 - **Node 24 + web-tree-sitter OOM**：Node 24.9.0 + web-tree-sitter 0.25.10 在多语言索引时 V8 Zone OOM 崩溃。根因是 tree-sitter #5547（`scratch_query_cursor` native 内存泄漏），V8 13.6 的 CppHeap 所有权变更和 Sandbox 1TB 虚拟地址空间预留可能加剧。JSDoc 注释中不能写 `*/`（会被当作注释结束符）。
 
 ## D2 ASCII 渲染经验

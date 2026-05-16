@@ -707,6 +707,23 @@ function findExportedSymbol(
     );
     if (direct) return direct;
   } else if (want.isNamespace && want.memberName) {
+    if (language === 'zig' && want.memberName.includes('.')) {
+      const parts = want.memberName.split('.');
+      const exportedType = parts[0];
+      const nestedMember = parts[parts.length - 1];
+      const container = nodesInFile.find(
+        (n) => n.name === exportedType
+      );
+      if (container && nestedMember) {
+        const nested = nodesInFile.find(
+          (n) =>
+            n.name === nestedMember &&
+            (n.qualifiedName.includes(`${container.name}::`) || n.qualifiedName.includes(`${container.name}.`))
+        );
+        if (nested) return nested;
+      }
+    }
+
     const direct = nodesInFile.find(
       (n) => n.name === want.memberName && n.isExported
     );

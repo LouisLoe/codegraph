@@ -63,6 +63,10 @@ export interface ExtractorContext {
   setLocalType(name: string, typeName: string): void;
   /** Look up a local variable's inferred receiver type */
   getLocalType(name: string): string | undefined;
+  /** Record a local name that should shadow project-wide symbols */
+  setLocalName(name: string): void;
+  /** Check whether a local name shadows project-wide symbols */
+  isLocalName(name: string): boolean;
   /** Push a node ID onto the scope stack (for containment/qualified name building) */
   pushScope(nodeId: string): void;
   /** Pop the last node ID from the scope stack */
@@ -156,6 +160,9 @@ export interface LanguageExtractor {
    * Used by languages with fundamentally different AST structures (e.g. Pascal).
    */
   visitNode?: (node: SyntaxNode, ctx: ExtractorContext) => boolean;
+
+  /** Called after a function/method node is pushed, before its body is visited. */
+  enterFunctionScope?: (node: SyntaxNode, source: string, ctx: ExtractorContext) => void;
 
   /**
    * Classify a class_declaration node when the grammar reuses one node type

@@ -5,3 +5,10 @@
 - [x] Avoid resolving unknown Zig receiver method calls by global method name.
 - [x] Add regression tests and validate with AgentHarness Zig files.
 - [x] Run focused tests and build.
+
+## 2026-05-16 Scope/import quality pass
+
+- [x] Add scope-first Zig local/parameter/import alias binding checks.
+- [x] Restore import_alias.member call resolution for Zig namespace imports.
+- [x] Preserve full external call/reference path metadata.
+- [x] Add unresolved receiver/path tests and validate focused suite.
