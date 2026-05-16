@@ -69,142 +69,31 @@
 
 ---
 
-## CodeGraph CLI 使用指南
+## CodeGraph MCP 工具
 
-CodeGraph builds a semantic knowledge graph of codebases for faster, smarter code exploration.
-通过 Bash 工具调用 `codegraph` CLI 命令进行代码探索和语义分析。
+通过 MCP 工具调用 CodeGraph 进行代码探索和语义分析。
 
-### If `.codegraph/` exists in the project
+### 可用工具
 
-**NEVER call `codegraph explore` or `codegraph context` directly in the main session.** These tools return large amounts of source code that fills up main session context. Instead, ALWAYS spawn an Explore agent for any exploration question (e.g., "how does X work?", "explain the Y system", "where is Z implemented?").
-
-**When spawning Explore agents**, include this instruction in the prompt:
-
-> This project has CodeGraph initialized (.codegraph/ exists). Use `codegraph explore` as your PRIMARY tool — it returns full source code sections from all relevant files in one call.
->
-> **Rules:**
-> 1. Follow the explore call budget in the `codegraph explore` tool description — it scales automatically based on project size.
-> 2. Do NOT re-read files that codegraph_explore already returned source code for. The source sections are complete and authoritative.
-> 3. Only fall back to grep/glob/read for files listed under "Additional relevant files" if you need more detail, or if codegraph returned no results.
-
-**The main session may only use these lightweight tools directly** (for targeted lookups before making edits, not for exploration):
-
-### 可用 CLI 命令
-
-| 命令 | 用途 | 示例场景 |
-|------|------|----------|
-| `codegraph query <search>` | 按名称搜索符号 | 查找函数、类、接口定义 |
-| `codegraph context <task>` | 为任务构建上下文 | 理解特定功能的实现 |
-| `codegraph explore <query>` | 深度探索（分组源码） | 理解复杂系统的工作流程 |
-| `codegraph callers <symbol>` | 查找调用者 | 分析函数被哪些地方调用 |
-| `codegraph callees <symbol>` | 查找被调用者 | 追踪函数依赖 |
-| `codegraph impact <symbol>` | 分析变更影响 | 修改前评估影响范围 |
-| `codegraph node <symbol>` | 获取符号详情 | 查看函数签名、文档、源码 |
-| `codegraph files` | 获取项目结构 | 快速浏览文件树 |
-| `codegraph status` | 检查索引状态 | 确认索引是否最新 |
-| `codegraph architecture` | 生成架构图 | 理解项目架构、模块依赖、调用流程 |
-| `codegraph sync` | 增量同步 | 文件变更后更新索引 |
-| `codegraph affected [files]` | 查找受影响的测试 | CI 中定位需要运行的测试 |
+| 工具 | 用途 |
+|------|------|
+| `query` | 搜索符号 |
+| `context` | 为任务构建上下文 |
+| `explore` | 深度探索 |
+| `callers` | 查找调用者 |
+| `callees` | 查找被调用者 |
+| `impact` | 分析变更影响 |
+| `node` | 获取符号详情 |
+| `files` | 获取项目结构 |
+| `status` | 检查索引状态 |
+| `architecture` | 生成架构图 |
+| `sync` | 增量同步 |
+| `affected` | 查找受影响测试 |
 
 ### 使用原则
 
-1. **通过 Bash 工具调用** — 使用 `codegraph <command>` 而非 MCP 工具
-2. **`--json` 获取结构化输出** — 方便程序解析，如 `codegraph query foo --json`
-3. **搜索 → 探索** — 先 `codegraph query` 找符号名，再 `codegraph explore` 深入理解
-4. **影响分析优先** — 修改前用 `codegraph impact` 评估影响，避免破坏其他模块
-5. **相信索引** — explore 输出已包含完整源码，不需要重复读取文件
-6. **架构理解用 D2 视图** — 先 `codegraph architecture -v context` 了解全局，再用 `-v component -s <scope>` 深入模块
-
-### 架构图使用指南
-
-`codegraph architecture` 使用 D2 DSL 渲染架构图，提供以下视图：
-
-| 视图 | 参数 | 用途 |
-|------|------|------|
-| `context` | — | 系统全景 + 目录级依赖 + 外部依赖 |
-| `container` | — | 同 context，含数据库标记 |
-| `component` | `-s <scope>` | 模块内类/接口结构及依赖关系 |
-| `code` | `-s <scope>` | 同 component，类级代码结构 |
-| `flow` | `-e <symbol>` | 从入口函数追踪调用链 |
-| `sequence` | `-e <symbol>` | 组件间交互时序图 |
-
-**推荐探索路径**：`context` → `component -s <scope>` → `flow -e <symbol>`
-
-**输出格式**：`-f ascii`（默认，终端友好）、`-f d2`（D2 DSL 源码）、`-f svg`（图片）、`-f json`（结构化）
-
-| 选项 | 描述 | 默认值 |
-|------|------|--------|
-| `-v, --view <type>` | 视图类型 | （必选） |
-| `-s, --scope <path>` | 模块路径（component/code 使用） | — |
-| `-e, --entry-point <symbol>` | 入口符号（flow/sequence 使用） | — |
-| `-d, --depth <n>` | 遍历深度 | `5` |
-| `-n, --max-nodes <n>` | 图中最大元素数 | `50` |
-| `-f, --format <fmt>` | 输出格式: ascii, d2, svg, png, json | `ascii` |
-
-### 示例用法
-
-```bash
-# 搜索 ExtractionOrchestrator 类
-codegraph query ExtractionOrchestrator
-
-# 深度探索 AST 解析流程
-codegraph explore "TreeSitterExtractor AST parse extract"
-
-# 分析修改影响
-codegraph impact extractFunction
-
-# 获取符号详情（含源码）
-codegraph node --code extractFunction
-
-# 查找谁调用了 extractFunction
-codegraph callers extractFunction
-
-# 查找 extractFunction 调用了谁
-codegraph callees extractFunction
-
-# 获取项目文件结构
-codegraph files --filter src/extraction
-
-# 了解系统全景和外部依赖
-codegraph architecture -v context
-
-# 了解部署单元和技术栈
-codegraph architecture -v container
-
-# 深入 mcp 模块的组件结构
-codegraph architecture -v component -s src/mcp
-
-# 查看 mcp 模块的类级代码结构
-codegraph architecture -v code -s src/mcp
-
-# 追踪 serializeToBuffer 的调用流程
-codegraph architecture -v flow -e serializeToBuffer -d 5
-
-# 查看 handleSearch 的组件间交互时序
-codegraph architecture -v sequence -e handleSearch
-
-# 获取结构化 JSON 输出
-codegraph architecture -v container -f json
-
-# 获取 D2 DSL 源码（AI agent 消费）
-codegraph architecture -v context -f d2
-
-# 获取 SVG 图片输出
-codegraph architecture -v component -s src/mcp -f svg
-
-# 查找受影响的测试文件
-git diff --name-only | codegraph affected --stdin
-
-# 增量同步索引
-codegraph sync
-```
-
-### If `.codegraph/` does NOT exist
-At the start of a session, ask the user if they'd like to initialize CodeGraph:
-"I notice this project doesn't have CodeGraph initialized. Would you like me to run `codegraph init -i` to build a code knowledge graph?"
-
-### 注意事项
-- CodeGraph 使用本地 SQLite 数据库，数据完全离线存储
-- 文件修改后需要重新索引（`codegraph sync` 自动检测）
-- `npm run build` 后 CLI 命令立即使用新代码，无需重启
-- MCP 模式仍可通过 `codegraph serve --mcp` 使用，但 CLI 优先
+1. **搜索 → 探索** — 先用 `query` 找符号，再用 `explore` 深入
+2. **影响分析优先** — 修改前用 `impact` 评估影响范围
+3. **Subagent 中探索** — `explore`/`context` 返回大量源码，优先在子代理中使用
+4. **`--json`** — 需要结构化输出时加此参数
+5. **同步索引** — 文件修改后需运行 `sync` 更新索引
