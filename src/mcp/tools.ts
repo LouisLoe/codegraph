@@ -284,6 +284,55 @@ export const tools: ToolDefinition[] = [
       },
     },
   },
+  {
+    name: 'codegraph_architecture',
+    description: `Generate architecture views for understanding project structure at different abstraction levels. Rendered using D2 DSL.
+- 'context': System overview with directory-level dependencies and external deps
+- 'container': System overview with database markers
+- 'component': Module-level class/interface structure with uses/implements edges
+- 'code': Class-level code structure
+- 'flow': Call flow from an entry point
+- 'sequence': Interaction sequence between components
+
+For AI agents: Start with 'context' to understand the system, then drill into 'component' with a scope to see class-level details, then use 'flow' to trace call chains.
+IMPORTANT format selection: Default is 'd2' (D2 DSL, for AI agent consumption and editing). Use 'ascii' when the human user wants to see a terminal-friendly text diagram. Use 'svg' for image output. Use 'json' ONLY when you need structured data for programmatic processing.`,
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        view: {
+          type: 'string',
+          description: 'Architecture view: context|container|component|code|flow|sequence',
+          enum: ['context', 'container', 'component', 'code', 'flow', 'sequence'],
+        },
+        format: {
+          type: 'string',
+          description: "Output format: 'd2' (D2 DSL, default for AI agents), 'ascii' (text diagram via D2, for human terminal display), 'svg' (image), 'json' (structured data)",
+          enum: ['ascii', 'd2', 'svg', 'png', 'json'],
+          default: 'd2',
+        },
+        scope: {
+          type: 'string',
+          description: 'Module/directory path for component/code views (e.g., "src/mcp")',
+        },
+        entryPoint: {
+          type: 'string',
+          description: 'Entry point symbol name for flow/sequence views (e.g., "handleSearch")',
+        },
+        depth: {
+          type: 'number',
+          description: 'Traversal depth for flow/sequence views (default: 5)',
+          default: 5,
+        },
+        maxNodes: {
+          type: 'number',
+          description: 'Maximum elements in diagram (default: 50)',
+          default: 50,
+        },
+        projectPath: projectPathProperty,
+      },
+      required: ['view'],
+    },
+  },
 ];
 
 /**
@@ -428,6 +477,8 @@ export class ToolHandler {
           return await this.handleStatus(args);
         case 'codegraph_files':
           return await this.handleFiles(args);
+        case 'codegraph_architecture':
+          return await this.handleArchitecture(args);
         default:
           return this.errorResult(`Unknown tool: ${toolName}`);
       }
@@ -1056,6 +1107,43 @@ export class ToolHandler {
     }
 
     return this.textResult(this.truncateOutput(output));
+  }
+
+  /**
+   * Handle codegraph_architecture
+   */
+  private async handleArchitecture(args: Record<string, unknown>): Promise<ToolResult> {
+    const cg = this.getCodeGraph(args.projectPath as string | undefined);
+    const view = this.validateString(args.view, 'view');
+    const format = (args.format as 'ascii' | 'd2' | 'svg' | 'png' | 'json') || 'd2';
+    const scope = args.scope as string | undefined;
+    const entryPoint = args.entryPoint as string | undefined;
+    const depth = (args.depth as number) ?? 5;
+    const maxNodes = (args.maxNodes as number) ?? 50;
+
+    if (typeof view !== 'string') return view;
+
+    if (['component', 'code'].includes(view) && !scope) {
+      return this.errorResult("'scope' parameter is required for component and code views. Specify a directory path (e.g., 'src/mcp').");
+    }
+    if (['flow', 'sequence'].includes(view) && !entryPoint) {
+      return this.errorResult("'entryPoint' parameter is required for flow and sequence views. Specify a function/method name.");
+    }
+
+    try {
+      const result = cg.getArchitecture({
+        view: view as any,
+        format,
+        scope,
+        entryPoint,
+        depth,
+        maxNodes,
+      });
+
+      return this.textResult(result);
+    } catch (err) {
+      return this.errorResult(`Architecture generation failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /**
