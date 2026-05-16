@@ -435,6 +435,103 @@ const cli = @import("cli/cli.zig");
       expect(result?.targetNodeId).toBe(runNode.id);
       expect(result?.resolvedBy).toBe('import');
     });
+
+    it('should extract Zig direct selector import mappings', () => {
+      const content = 'const RuleTemplate = @import("rule_templates.zig").RuleTemplate;';
+
+      const mappings = extractImportMappings(
+        'src/analyzers/analyzer.zig',
+        content,
+        'zig'
+      );
+
+      expect(mappings).toContainEqual(expect.objectContaining({
+        localName: 'RuleTemplate',
+        exportedName: 'RuleTemplate',
+        source: 'rule_templates.zig',
+        isNamespace: false,
+      }));
+    });
+
+    it('should not resolve unknown Zig receiver calls by global method name', () => {
+      const sqliteStep: Node = {
+        id: 'method:src/storage/sqlite.zig:Statement.step:1',
+        kind: 'method',
+        name: 'step',
+        qualifiedName: 'Statement::step',
+        filePath: 'src/storage/sqlite.zig',
+        language: 'zig',
+        startLine: 1,
+        endLine: 3,
+        startColumn: 0,
+        endColumn: 0,
+        updatedAt: Date.now(),
+      };
+      const context: ResolutionContext = {
+        getNodesInFile: () => [sqliteStep],
+        getNodesByName: (name) => name === 'step' ? [sqliteStep] : [],
+        getNodesByLowerName: () => [],
+        getNodesByQualifiedName: () => [],
+        getNodesByKind: () => [],
+        fileExists: () => false,
+        readFile: () => null,
+        getProjectRoot: () => '/project',
+        getAllFiles: () => [],
+      };
+
+      const result = matchReference({
+        fromNodeId: 'function:core/build.zig:build:1',
+        referenceName: 'b.step',
+        referenceKind: 'calls',
+        line: 39,
+        column: 21,
+        filePath: 'core/build.zig',
+        language: 'zig',
+      }, context);
+
+      expect(result).toBeNull();
+    });
+
+    it('should resolve Zig receiver calls when local type inference supplies candidates', () => {
+      const findNeurons: Node = {
+        id: 'method:src/storage/sqlite_store.zig:SqliteGraphStore.findNeurons:1',
+        kind: 'method',
+        name: 'findNeurons',
+        qualifiedName: 'SqliteGraphStore::findNeurons',
+        filePath: 'src/storage/sqlite_store.zig',
+        language: 'zig',
+        startLine: 1,
+        endLine: 3,
+        startColumn: 0,
+        endColumn: 0,
+        updatedAt: Date.now(),
+      };
+      const context: ResolutionContext = {
+        getNodesInFile: () => [findNeurons],
+        getNodesByName: (name) => name === 'findNeurons' ? [findNeurons] : [],
+        getNodesByLowerName: () => [],
+        getNodesByQualifiedName: (name) => name === 'SqliteGraphStore::findNeurons' ? [findNeurons] : [],
+        getNodesByKind: () => [],
+        fileExists: () => false,
+        readFile: () => null,
+        getProjectRoot: () => '/project',
+        getAllFiles: () => [],
+      };
+
+      const result = matchReference({
+        fromNodeId: 'function:src/cli/rules_cmd.zig:listRules:1',
+        referenceName: 'store.findNeurons',
+        referenceKind: 'calls',
+        line: 120,
+        column: 13,
+        filePath: 'src/cli/rules_cmd.zig',
+        language: 'zig',
+        candidates: ['SqliteGraphStore.findNeurons', 'SqliteGraphStore::findNeurons'],
+      }, context);
+
+      expect(result?.targetNodeId).toBe(findNeurons.id);
+      expect(result?.resolvedBy).toBe('instance-method');
+    });
   });
 
   describe('Framework Detection', () => {

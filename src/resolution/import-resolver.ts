@@ -464,18 +464,18 @@ function extractPHPImports(content: string): ImportMapping[] {
  */
 function extractZigImports(content: string): ImportMapping[] {
   const mappings: ImportMapping[] = [];
-  const importRegex = /\b(?:const|var)\s+(\w+)\s*=\s*@import\(\s*["']([^"']+)["']\s*\)/g;
+  const importRegex = /\b(?:const|var)\s+(\w+)\s*=\s*@import\(\s*["']([^"']+)["']\s*\)(?:\.(\w+))?/g;
   let match;
 
   while ((match = importRegex.exec(content)) !== null) {
-    const [, alias, source] = match;
+    const [, alias, source, selectedExport] = match;
     if (!alias || !source) continue;
     mappings.push({
       localName: alias,
-      exportedName: '*',
+      exportedName: selectedExport || '*',
       source,
       isDefault: false,
-      isNamespace: true,
+      isNamespace: !selectedExport,
     });
   }
 

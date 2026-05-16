@@ -139,6 +139,7 @@ export class TreeSitterExtractor {
   private nodeStack: string[] = []; // Stack of parent node IDs
   private methodIndex: Map<string, string> | null = null; // lookup key → node ID for Pascal defProc lookup
   private nodeIdMap = new Map<string, Node>(); // O(1) lookup by node ID
+  private localTypes = new Map<string, Map<string, string>>(); // scope node ID → local name → inferred receiver type
 
   constructor(filePath: string, source: string, language?: Language) {
     this.filePath = filePath;
@@ -485,6 +486,9 @@ export class TreeSitterExtractor {
       visitNode: (node) => self.visitNode(node),
       visitFunctionBody: (body, functionId) => self.visitFunctionBody(body, functionId),
       addUnresolvedReference: (ref) => self.unresolvedReferences.push(ref),
+      addEdge: (edge) => self.edges.push(edge),
+      setLocalType: (name, typeName) => self.setLocalType(name, typeName),
+      getLocalType: (name) => self.getLocalType(name),
       pushScope: (nodeId) => self.nodeStack.push(nodeId),
       popScope: () => self.nodeStack.pop(),
       get filePath() { return self.filePath; },
@@ -492,6 +496,27 @@ export class TreeSitterExtractor {
       get nodeStack() { return self.nodeStack; },
       get nodes() { return self.nodes; },
     };
+  }
+
+  private setLocalType(name: string, typeName: string): void {
+    const scopeId = this.nodeStack[this.nodeStack.length - 1];
+    if (!scopeId) return;
+    let scopeTypes = this.localTypes.get(scopeId);
+    if (!scopeTypes) {
+      scopeTypes = new Map<string, string>();
+      this.localTypes.set(scopeId, scopeTypes);
+    }
+    scopeTypes.set(name, typeName);
+  }
+
+  private getLocalType(name: string): string | undefined {
+    for (let i = this.nodeStack.length - 1; i >= 0; i--) {
+      const scopeId = this.nodeStack[i];
+      if (!scopeId) continue;
+      const typeName = this.localTypes.get(scopeId)?.get(name);
+      if (typeName) return typeName;
+    }
+    return undefined;
   }
 
   /**
@@ -1476,13 +1501,28 @@ export class TreeSitterExtractor {
     }
 
     if (calleeName) {
-      this.unresolvedReferences.push({
+      const ref: UnresolvedReference = {
         fromNodeId: callerId,
         referenceName: calleeName,
         referenceKind: 'calls',
         line: node.startPosition.row + 1,
         column: node.startPosition.column,
-      });
+      };
+
+      if (this.language === 'zig' && calleeName.includes('.')) {
+        const parts = calleeName.split('.');
+        const receiverName = parts[0];
+        const methodName = parts[parts.length - 1];
+        const receiverType = receiverName ? this.getLocalType(receiverName) : undefined;
+        if (receiverType && methodName) {
+          ref.candidates = [
+            `${receiverType}.${methodName}`,
+            `${receiverType}::${methodName}`,
+          ];
+        }
+      }
+
+      this.unresolvedReferences.push(ref);
     }
   }
 
@@ -1657,6 +1697,12 @@ export class TreeSitterExtractor {
 
     const visitForCallsAndStructure = (node: SyntaxNode): void => {
       const nodeType = node.type;
+
+      if (this.extractor!.visitNode) {
+        const ctx = this.makeExtractorContext();
+        const handled = this.extractor!.visitNode(node, ctx);
+        if (handled) return;
+      }
 
       if (this.extractor!.callTypes.includes(nodeType)) {
         this.extractCall(node);

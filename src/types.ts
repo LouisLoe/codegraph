@@ -40,6 +40,11 @@ export const NODE_KINDS = [
   'export',
   'route',
   'component',
+  'test_block',
+  'comptime_block',
+  'c_import',
+  'c_header',
+  'external_module',
 ] as const;
 
 export type NodeKind = (typeof NODE_KINDS)[number];
@@ -55,9 +60,11 @@ export type EdgeKind =
   | 'extends'         // Class/interface extends another
   | 'implements'      // Class implements interface
   | 'references'      // Generic reference to another symbol
+  | 'calls_unresolved'// Deliberately unresolved call; receiver/type confidence is too low
   | 'type_of'         // Variable/parameter has type
   | 'returns'         // Function returns type
   | 'instantiates'    // Creates instance of class
+  | 'c_include'       // C import/include relationship
   | 'overrides'       // Method overrides parent method
   | 'decorates';      // Decorator applied to symbol
 

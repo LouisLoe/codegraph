@@ -21,6 +21,12 @@ import { getNodeText, getChildByField } from '../tree-sitter-helpers';
 import type { LanguageExtractor } from '../tree-sitter-types';
 import type { Node as SyntaxNode } from 'web-tree-sitter';
 
+const ZIG_BUILTIN_TYPES = new Set([
+  'bool', 'void', 'noreturn', 'type', 'anyerror', 'comptime_int', 'comptime_float',
+  'usize', 'isize', 'u8', 'u16', 'u32', 'u64', 'u128', 'i8', 'i16', 'i32', 'i64', 'i128',
+  'f16', 'f32', 'f64', 'f80', 'f128', 'c_int', 'c_uint', 'c_long', 'c_ulong',
+]);
+
 function summarizeInitializer(node: SyntaxNode, source: string): string | undefined {
   const text = getNodeText(node, source);
   const eqIndex = text.indexOf('=');
@@ -30,6 +36,69 @@ function summarizeInitializer(node: SyntaxNode, source: string): string | undefi
   if (!init) return undefined;
   const summary = init.slice(0, 100);
   return `= ${summary}${init.length > 100 ? '...' : ''}`;
+}
+
+function stringContent(node: SyntaxNode, source: string): string | undefined {
+  const content = node.namedChildren.find(c => c.type === 'string_content');
+  return content ? getNodeText(content, source) : getNodeText(node, source).replace(/['"]/g, '');
+}
+
+function findBuiltinName(node: SyntaxNode): string | undefined {
+  if (node.type !== 'builtin_function') return undefined;
+  return node.namedChildren.find(c => c.type === 'builtin_identifier')?.text;
+}
+
+function findBuiltinStringArg(node: SyntaxNode, source: string): string | undefined {
+  const args = node.namedChildren.find(c => c.type === 'arguments');
+  const stringNode = args?.namedChildren.find(c => c.type === 'string' || c.type === 'string_literal');
+  return stringNode ? stringContent(stringNode, source) : undefined;
+}
+
+function firstIdentifier(node: SyntaxNode): SyntaxNode | undefined {
+  return node.namedChildren.find(c => c.type === 'identifier' || c.type === 'type_identifier');
+}
+
+function receiverTypeName(typeText: string): string | undefined {
+  const cleaned = typeText
+    .replace(/^[*?]+/, '')
+    .replace(/^const\s+/, '')
+    .replace(/^volatile\s+/, '')
+    .trim();
+  if (cleaned.startsWith('std.') || cleaned.startsWith('builtin.')) return undefined;
+  const match = cleaned.match(/(?:^|\.)([A-Z][A-Za-z0-9_]*)\b/);
+  const name = match?.[1];
+  return name && !ZIG_BUILTIN_TYPES.has(name) ? name : undefined;
+}
+
+function inferDeclType(node: SyntaxNode, source: string): string | undefined {
+  const text = getNodeText(node, source);
+
+  const explicitType = text.match(/:\s*([*?]*(?:const\s+|volatile\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\b/);
+  if (explicitType?.[1]) {
+    const name = receiverTypeName(explicitType[1]);
+    if (name) return name;
+  }
+
+  const initCall = text.match(/=\s*(?:try\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\.)*([A-Z][A-Za-z0-9_]*)\.init\s*\(/);
+  if (initCall?.[1]) return initCall[1];
+
+  const structLiteral = text.match(/=\s*(?:try\s+)?([A-Z][A-Za-z0-9_]*)\s*\{/);
+  if (structLiteral?.[1]) return structLiteral[1];
+
+  const initializer = node.namedChildren.find(c => c.type === 'struct_initializer');
+  const typeNode = initializer ? firstIdentifier(initializer) : undefined;
+  return typeNode ? receiverTypeName(getNodeText(typeNode, source)) : undefined;
+}
+
+function collectCIncludes(node: SyntaxNode, source: string, out: Array<{ name: string; node: SyntaxNode }>): void {
+  if (findBuiltinName(node) === '@cInclude') {
+    const name = findBuiltinStringArg(node, source);
+    if (name) out.push({ name, node });
+  }
+  for (let i = 0; i < node.namedChildCount; i++) {
+    const child = node.namedChild(i);
+    if (child) collectCIncludes(child, source, out);
+  }
 }
 
 export const zigExtractor: LanguageExtractor = {
@@ -116,6 +185,163 @@ export const zigExtractor: LanguageExtractor = {
       if (child?.text === 'const') return true;
       if (child?.text === 'var') return false;
     }
+    return false;
+  },
+
+  visitNode: (node, ctx) => {
+    const source = ctx.source;
+    const fromNodeId = ctx.nodeStack[ctx.nodeStack.length - 1];
+
+    const addRef = (referenceName: string, referenceKind: 'references' | 'instantiates', posNode: SyntaxNode, candidates?: string[]) => {
+      if (!fromNodeId || !referenceName || ZIG_BUILTIN_TYPES.has(referenceName)) return;
+      ctx.addUnresolvedReference({
+        fromNodeId,
+        referenceName,
+        referenceKind,
+        line: posNode.startPosition.row + 1,
+        column: posNode.startPosition.column,
+        candidates,
+      });
+    };
+
+    if (node.type === 'test_declaration') {
+      const nameNode = node.namedChildren.find(c => c.type === 'string' || c.type === 'string_literal');
+      const name = nameNode ? stringContent(nameNode, source) ?? '<anonymous test>' : '<anonymous test>';
+      const testNode = ctx.createNode('test_block', name, node, { signature: getNodeText(node, source).split('{')[0]?.trim() });
+      if (!testNode) return true;
+      const block = node.namedChildren.find(c => c.type === 'block');
+      ctx.pushScope(testNode.id);
+      if (block) {
+        ctx.visitFunctionBody(block, testNode.id);
+      }
+      ctx.popScope();
+      return true;
+    }
+
+    if (node.type === 'comptime_statement') {
+      const name = `comptime@${node.startPosition.row + 1}`;
+      const comptimeNode = ctx.createNode('comptime_block', name, node, { signature: 'comptime' });
+      if (!comptimeNode) return true;
+      const block = node.namedChildren.find(c => c.type === 'block');
+      ctx.pushScope(comptimeNode.id);
+      if (block) {
+        ctx.visitFunctionBody(block, comptimeNode.id);
+      }
+      ctx.popScope();
+      return true;
+    }
+
+    if (node.type === 'builtin_function') {
+      const builtinName = findBuiltinName(node);
+      if (builtinName === '@cImport') {
+        const alias = node.parent?.type === 'variable_declaration'
+          ? firstIdentifier(node.parent)
+          : undefined;
+        const cImportNode = ctx.createNode('c_import', alias ? getNodeText(alias, source) : '@cImport', node, {
+          signature: getNodeText(node, source).trim(),
+        });
+        if (!cImportNode) return true;
+        const includes: Array<{ name: string; node: SyntaxNode }> = [];
+        collectCIncludes(node, source, includes);
+        ctx.pushScope(cImportNode.id);
+        for (const include of includes) {
+          const headerNode = ctx.createNode('c_header', include.name, include.node);
+          if (headerNode) {
+            ctx.addEdge({
+              source: cImportNode.id,
+              target: headerNode.id,
+              kind: 'c_include',
+              line: include.node.startPosition.row + 1,
+              column: include.node.startPosition.column,
+            });
+          }
+        }
+        ctx.popScope();
+        return true;
+      }
+
+      if (builtinName === '@import') {
+        const moduleName = findBuiltinStringArg(node, source);
+        if (moduleName === 'std' || moduleName === 'builtin') {
+          const external = ctx.createNode('external_module', moduleName, node, { signature: getNodeText(node, source).trim() });
+          if (external && fromNodeId) {
+            ctx.addEdge({
+              source: fromNodeId,
+              target: external.id,
+              kind: 'imports',
+              line: node.startPosition.row + 1,
+              column: node.startPosition.column,
+            });
+          }
+        }
+      }
+    }
+
+    if (node.type === 'function_declaration') {
+      const params = getChildByField(node, 'parameters') ?? node.namedChildren.find(c => c.type === 'parameters');
+      if (params) {
+        for (const param of params.namedChildren.filter(c => c.type === 'parameter')) {
+          const nameNode = firstIdentifier(param);
+          const typeName = inferDeclType(param, source);
+          if (nameNode && typeName) {
+            addRef(typeName, 'references', param);
+          }
+        }
+      }
+      return false;
+    }
+
+    if (node.type === 'variable_declaration') {
+      const nameNode = firstIdentifier(node);
+      const typeName = inferDeclType(node, source);
+      if (nameNode && typeName) {
+        ctx.setLocalType(getNodeText(nameNode, source), typeName);
+        addRef(typeName, 'references', node);
+      }
+
+      const selectorImport = node.namedChildren.find(c => c.type === 'field_expression')
+        ?.namedChildren.find(c => c.type === 'builtin_function' && findBuiltinName(c) === '@import')
+        ?.parent;
+      if (selectorImport?.type === 'field_expression') {
+        const selected = selectorImport.namedChildren[1];
+        if (selected) addRef(getNodeText(selected, source), 'references', selected);
+      }
+
+      return false;
+    }
+
+    if (node.type === 'struct_initializer') {
+      const typeNode = firstIdentifier(node);
+      if (typeNode) {
+        const typeName = getNodeText(typeNode, source);
+        addRef(typeName, 'references', typeNode);
+        addRef(typeName, 'instantiates', typeNode);
+      }
+      return false;
+    }
+
+    if (node.type === 'field_expression') {
+      const text = getNodeText(node, source);
+      const member = node.namedChildren[node.namedChildren.length - 1];
+      if (text.startsWith('.') && member) {
+        addRef(getNodeText(member, source), 'references', member);
+        return false;
+      }
+
+      const receiver = node.namedChildren[0];
+      if (receiver?.type === 'identifier' && member?.type === 'identifier') {
+        const receiverName = getNodeText(receiver, source);
+        const memberName = getNodeText(member, source);
+        const receiverType = ctx.getLocalType(receiverName);
+        addRef(receiverName, 'references', receiver);
+        addRef(`${receiverName}.${memberName}`, 'references', member, receiverType ? [
+          `${receiverType}.${memberName}`,
+          `${receiverType}::${memberName}`,
+        ] : undefined);
+      }
+      return false;
+    }
+
     return false;
   },
 

@@ -8,6 +8,7 @@
 
 import { Node as SyntaxNode } from 'web-tree-sitter';
 import {
+  Edge,
   Node,
   NodeKind,
   UnresolvedReference,
@@ -56,6 +57,12 @@ export interface ExtractorContext {
   visitFunctionBody(body: SyntaxNode, functionId: string): void;
   /** Add an unresolved reference */
   addUnresolvedReference(ref: UnresolvedReference): void;
+  /** Add a resolved edge created during extraction */
+  addEdge(edge: Edge): void;
+  /** Record a local variable's inferred receiver type for later call extraction */
+  setLocalType(name: string, typeName: string): void;
+  /** Look up a local variable's inferred receiver type */
+  getLocalType(name: string): string | undefined;
   /** Push a node ID onto the scope stack (for containment/qualified name building) */
   pushScope(nodeId: string): void;
   /** Pop the last node ID from the scope stack */

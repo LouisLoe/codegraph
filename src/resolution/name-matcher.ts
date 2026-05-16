@@ -164,6 +164,41 @@ export function matchMethodCall(
 
   const [, objectOrClass, methodName] = match;
 
+  if (methodName && ref.candidates && ref.candidates.length > 0) {
+    for (const candidateName of ref.candidates) {
+      const exact = context.getNodesByQualifiedName(candidateName);
+      const exactMethod = exact.find(
+        (n) => n.kind === 'method' && n.name === methodName && n.language === ref.language
+      );
+      if (exactMethod) {
+        return {
+          original: ref,
+          targetNodeId: exactMethod.id,
+          confidence: 0.9,
+          resolvedBy: 'instance-method',
+        };
+      }
+
+      const receiverType = candidateName.split(/[.:]/)[0];
+      if (!receiverType) continue;
+      const methods = context.getNodesByName(methodName).filter(
+        (n) =>
+          n.kind === 'method' &&
+          n.name === methodName &&
+          n.language === ref.language &&
+          (n.qualifiedName.includes(`${receiverType}::`) || n.qualifiedName.includes(`${receiverType}.`))
+      );
+      if (methods.length === 1) {
+        return {
+          original: ref,
+          targetNodeId: methods[0]!.id,
+          confidence: 0.85,
+          resolvedBy: 'instance-method',
+        };
+      }
+    }
+  }
+
   // Strategy 1: Direct class name match (existing logic)
   const classCandidates = context.getNodesByName(objectOrClass!);
 
@@ -189,6 +224,14 @@ export function matchMethodCall(
         };
       }
     }
+  }
+
+  // Zig receiver.method calls are only trustworthy when the receiver is an
+  // import alias, a class/type name, or has candidates from local type inference.
+  // Avoid global method-name fallback: `b.step` must not bind to an unrelated
+  // project method named `step` when `b` is an external std.Build value.
+  if (ref.language === 'zig') {
+    return null;
   }
 
   // Strategy 2: Instance variable receiver - try capitalized form to find class
