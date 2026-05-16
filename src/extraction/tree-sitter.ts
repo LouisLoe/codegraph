@@ -1010,6 +1010,25 @@ export class TreeSitterExtractor {
   private extractVariable(node: SyntaxNode): void {
     if (!this.extractor) return;
 
+    const hookVariables = this.extractor.extractVariables?.(node, this.source);
+    if (hookVariables) {
+      const docstring = getPrecedingDocstring(node, this.source);
+      const isExported = this.extractor.isExported?.(node, this.source) ?? false;
+
+      for (const info of hookVariables) {
+        if (info.delegateToFunction) {
+          this.extractFunction(info.delegateToFunction);
+          continue;
+        }
+        this.createNode(info.kind, info.name, info.positionNode ?? node, {
+          docstring,
+          signature: info.signature,
+          isExported,
+        });
+      }
+      return;
+    }
+
     // Different languages have different variable declaration structures
     // TypeScript/JavaScript: lexical_declaration contains variable_declarator children
     // Python: assignment has left (identifier) and right (value)
@@ -1641,6 +1660,8 @@ export class TreeSitterExtractor {
 
       if (this.extractor!.callTypes.includes(nodeType)) {
         this.extractCall(node);
+      } else if (this.language === 'zig' && this.extractor!.variableTypes.includes(nodeType)) {
+        this.extractVariable(node);
       } else if (INSTANTIATION_KINDS.has(nodeType)) {
         // `new Foo()` inside a function body — emit an `instantiates`
         // reference. Without this branch the body walker only knew

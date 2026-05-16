@@ -24,6 +24,7 @@ const EXTENSION_RESOLUTION: Record<string, string[]> = {
   csharp: ['.cs'],
   php: ['.php'],
   ruby: ['.rb'],
+  zig: ['.zig'],
 };
 
 /**
@@ -46,8 +47,9 @@ export function resolveImportPath(
   const projectRoot = context.getProjectRoot();
   const fromDir = path.dirname(path.join(projectRoot, fromFile));
 
-  // Handle relative imports
-  if (importPath.startsWith('.')) {
+  // Handle relative imports. Zig @import("foo.zig") / @import("dir/foo.zig")
+  // is file-relative even without a leading dot; bare packages like "std" are not.
+  if (importPath.startsWith('.') || (language === 'zig' && (importPath.endsWith('.zig') || importPath.includes('/')))) {
     return resolveRelativeImport(importPath, fromDir, language, context);
   }
 
@@ -106,6 +108,10 @@ function isExternalImport(
     if (!importPath.startsWith('.') && !importPath.includes('/internal/')) {
       return true;
     }
+  }
+
+  if (language === 'zig') {
+    if (importPath === 'std') return true;
   }
 
   return false;
@@ -219,6 +225,8 @@ export function extractImportMappings(
     mappings.push(...extractGoImports(content));
   } else if (language === 'php') {
     mappings.push(...extractPHPImports(content));
+  } else if (language === 'zig') {
+    mappings.push(...extractZigImports(content));
   }
 
   return mappings;
@@ -445,6 +453,29 @@ function extractPHPImports(content: string): ImportMapping[] {
       source: fullPath!,
       isDefault: false,
       isNamespace: false,
+    });
+  }
+
+  return mappings;
+}
+
+/**
+ * Extract Zig @import aliases, e.g. `const cli = @import("cli/cli.zig");`.
+ */
+function extractZigImports(content: string): ImportMapping[] {
+  const mappings: ImportMapping[] = [];
+  const importRegex = /\b(?:const|var)\s+(\w+)\s*=\s*@import\(\s*["']([^"']+)["']\s*\)/g;
+  let match;
+
+  while ((match = importRegex.exec(content)) !== null) {
+    const [, alias, source] = match;
+    if (!alias || !source) continue;
+    mappings.push({
+      localName: alias,
+      exportedName: '*',
+      source,
+      isDefault: false,
+      isNamespace: true,
     });
   }
 

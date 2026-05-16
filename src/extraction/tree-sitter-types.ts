@@ -32,7 +32,7 @@ export interface ImportInfo {
 export interface VariableInfo {
   /** Variable name */
   name: string;
-  /** Node kind: 'variable' or 'constant' */
+  /** Node kind: variable/constant, or a language-specific local variant */
   kind: NodeKind;
   /** Optional signature string */
   signature?: string;

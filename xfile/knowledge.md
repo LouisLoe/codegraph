@@ -22,6 +22,10 @@
 
 - **Zig import 节点类型**：WASM 语法中 @import 解析为 `builtin_function`（不是 `import_builtin`）。extractImport 需要检查 builtin_identifier 的文本是否为 `@import`。
 
+- **Zig @import 路径解析**：`@import("cli/cli.zig")` 这类带 `.zig` 或 `/` 的路径应按当前文件目录解析，即使没有 `./` 前缀；`@import("std")` 是外部标准库包，不应尝试解析成本地文件。
+
+- **Zig 局部变量建模**：函数体内 `variable_declaration` 需要入图为 `local_const` / `local_variable`，并把 `=` 后初始化表达式摘要放入 signature，便于检索依赖和数据流线索。
+
 - **Node 24 + web-tree-sitter OOM**：Node 24.9.0 + web-tree-sitter 0.25.10 在多语言索引时 V8 Zone OOM 崩溃。根因是 tree-sitter #5547（`scratch_query_cursor` native 内存泄漏），V8 13.6 的 CppHeap 所有权变更和 Sandbox 1TB 虚拟地址空间预留可能加剧。JSDoc 注释中不能写 `*/`（会被当作注释结束符）。
 
 ## D2 ASCII 渲染经验

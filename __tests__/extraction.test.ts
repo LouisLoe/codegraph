@@ -606,6 +606,45 @@ func (s *Service) GetUser(id string) (*User, error) {
   });
 });
 
+describe('Zig Extraction', () => {
+  it('should extract local const/var declarations and qualified calls', () => {
+    const code = `
+const std = @import("std");
+const cli = @import("cli/cli.zig");
+
+pub fn main() !void {
+    const io = std.io.getStdOut().writer();
+    var allocator = init.gpa.allocator();
+    const args = try std.process.argsAlloc(allocator);
+
+    try cli.run(io, allocator, args);
+}
+`;
+    const result = extractFromSource('src/main.zig', code);
+
+    const main = result.nodes.find((n) => n.kind === 'function' && n.name === 'main');
+    expect(main).toBeDefined();
+
+    const io = result.nodes.find((n) => n.kind === 'local_const' && n.name === 'io');
+    const allocator = result.nodes.find((n) => n.kind === 'local_variable' && n.name === 'allocator');
+    const args = result.nodes.find((n) => n.kind === 'local_const' && n.name === 'args');
+
+    expect(io?.signature).toContain('std.io.getStdOut');
+    expect(allocator?.signature).toContain('init.gpa.allocator');
+    expect(args?.signature).toContain('std.process.argsAlloc');
+
+    expect(result.edges.some((e) => e.source === main?.id && e.target === io?.id && e.kind === 'contains')).toBe(true);
+    expect(result.edges.some((e) => e.source === main?.id && e.target === allocator?.id && e.kind === 'contains')).toBe(true);
+    expect(result.edges.some((e) => e.source === main?.id && e.target === args?.id && e.kind === 'contains')).toBe(true);
+
+    const cliRun = result.unresolvedReferences.find(
+      (r) => r.referenceKind === 'calls' && r.referenceName === 'cli.run'
+    );
+    expect(cliRun).toBeDefined();
+    expect(cliRun?.fromNodeId).toBe(main?.id);
+  });
+});
+
 describe('Rust Extraction', () => {
   it('should extract function declarations', () => {
     const code = `

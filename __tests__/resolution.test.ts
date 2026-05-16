@@ -12,7 +12,7 @@ import { CodeGraph } from '../src';
 import { Node, UnresolvedReference } from '../src/types';
 import { ReferenceResolver, createResolver, ResolutionContext } from '../src/resolution';
 import { matchReference } from '../src/resolution/name-matcher';
-import { resolveImportPath, extractImportMappings } from '../src/resolution/import-resolver';
+import { resolveImportPath, extractImportMappings, resolveViaImport } from '../src/resolution/import-resolver';
 import { detectFrameworks, getAllFrameworkResolvers } from '../src/resolution/frameworks';
 import { QueryBuilder } from '../src/db/queries';
 import { DatabaseConnection } from '../src/db';
@@ -350,6 +350,90 @@ from ..services import auth_service
       expect(mappings.length).toBeGreaterThan(0);
       expect(mappings.some((m) => m.localName === 'helper')).toBe(true);
       expect(mappings.some((m) => m.localName === 'User')).toBe(true);
+    });
+
+    it('should extract Zig @import alias mappings', () => {
+      const content = `
+const std = @import("std");
+const cli = @import("cli/cli.zig");
+`;
+
+      const mappings = extractImportMappings(
+        'src/main.zig',
+        content,
+        'zig'
+      );
+
+      expect(mappings).toContainEqual(expect.objectContaining({
+        localName: 'cli',
+        exportedName: '*',
+        source: 'cli/cli.zig',
+        isNamespace: true,
+      }));
+    });
+
+    it('should resolve Zig file-relative imports without dot prefix', () => {
+      const context: ResolutionContext = {
+        getNodesInFile: () => [],
+        getNodesByName: () => [],
+        getNodesByQualifiedName: () => [],
+        getNodesByKind: () => [],
+        fileExists: (p) => p === 'src/cli/cli.zig',
+        readFile: () => null,
+        getProjectRoot: () => '/project',
+        getAllFiles: () => ['src/main.zig', 'src/cli/cli.zig'],
+      };
+
+      const result = resolveImportPath(
+        'cli/cli.zig',
+        'src/main.zig',
+        'zig',
+        context
+      );
+
+      expect(result).toBe('src/cli/cli.zig');
+    });
+
+    it('should resolve Zig alias member calls through @import', () => {
+      const runNode: Node = {
+        id: 'function:src/cli/cli.zig:run:1',
+        kind: 'function',
+        name: 'run',
+        qualifiedName: 'run',
+        filePath: 'src/cli/cli.zig',
+        language: 'zig',
+        startLine: 1,
+        endLine: 3,
+        startColumn: 0,
+        endColumn: 0,
+        isExported: true,
+        updatedAt: Date.now(),
+      };
+      const mainContent = 'const cli = @import("cli/cli.zig");\npub fn main() void { cli.run(); }';
+      const context: ResolutionContext = {
+        getNodesInFile: (p) => p === 'src/cli/cli.zig' ? [runNode] : [],
+        getNodesByName: () => [],
+        getNodesByQualifiedName: () => [],
+        getNodesByKind: () => [],
+        fileExists: (p) => p === 'src/cli/cli.zig',
+        readFile: (p) => p === 'src/main.zig' ? mainContent : null,
+        getProjectRoot: () => '/project',
+        getAllFiles: () => ['src/main.zig', 'src/cli/cli.zig'],
+        getImportMappings: (_filePath, language) => extractImportMappings('src/main.zig', mainContent, language),
+      };
+
+      const result = resolveViaImport({
+        fromNodeId: 'function:src/main.zig:main:2',
+        referenceName: 'cli.run',
+        referenceKind: 'calls',
+        line: 2,
+        column: 21,
+        filePath: 'src/main.zig',
+        language: 'zig',
+      }, context);
+
+      expect(result?.targetNodeId).toBe(runNode.id);
+      expect(result?.resolvedBy).toBe('import');
     });
   });
 

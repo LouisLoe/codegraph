@@ -19,6 +19,18 @@
 
 import { getNodeText, getChildByField } from '../tree-sitter-helpers';
 import type { LanguageExtractor } from '../tree-sitter-types';
+import type { Node as SyntaxNode } from 'web-tree-sitter';
+
+function summarizeInitializer(node: SyntaxNode, source: string): string | undefined {
+  const text = getNodeText(node, source);
+  const eqIndex = text.indexOf('=');
+  if (eqIndex < 0) return undefined;
+
+  const init = text.slice(eqIndex + 1).replace(/[;\s]+$/g, '').trim();
+  if (!init) return undefined;
+  const summary = init.slice(0, 100);
+  return `= ${summary}${init.length > 100 ? '...' : ''}`;
+}
 
 export const zigExtractor: LanguageExtractor = {
   functionTypes: ['function_declaration'],
@@ -105,6 +117,21 @@ export const zigExtractor: LanguageExtractor = {
       if (child?.text === 'var') return false;
     }
     return false;
+  },
+
+  extractVariables: (node, source) => {
+    if (node.type !== 'variable_declaration') return [];
+
+    const nameNode = node.namedChildren.find(c => c.type === 'identifier');
+    if (!nameNode) return [];
+
+    const isConst = zigExtractor.isConst?.(node) ?? false;
+    return [{
+      name: getNodeText(nameNode, source),
+      kind: isConst ? 'local_const' : 'local_variable',
+      signature: summarizeInitializer(node, source),
+      positionNode: nameNode,
+    }];
   },
 
   extractImport: (node, source) => {

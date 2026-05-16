@@ -29,6 +29,8 @@ export const NODE_KINDS = [
   'field',
   'variable',
   'constant',
+  'local_variable',
+  'local_const',
   'enum',
   'enum_member',
   'type_alias',
