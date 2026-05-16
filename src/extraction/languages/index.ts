@@ -23,6 +23,8 @@ import { kotlinExtractor } from './kotlin';
 import { dartExtractor } from './dart';
 import { pascalExtractor } from './pascal';
 import { scalaExtractor } from './scala';
+import { zigExtractor } from './zig';
+import { objectiveCExtractor, objectiveCppExtractor } from './objective-c';
 
 export const EXTRACTORS: Partial<Record<Language, LanguageExtractor>> = {
   typescript: typescriptExtractor,
@@ -43,4 +45,7 @@ export const EXTRACTORS: Partial<Record<Language, LanguageExtractor>> = {
   dart: dartExtractor,
   pascal: pascalExtractor,
   scala: scalaExtractor,
+  zig: zigExtractor,
+  objective_c: objectiveCExtractor,
+  objective_cpp: objectiveCppExtractor,
 };

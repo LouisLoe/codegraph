@@ -85,6 +85,9 @@ export const LANGUAGES = [
   'liquid',
   'pascal',
   'scala',
+  'zig',
+  'objective_c',
+  'objective_cpp',
   'unknown',
 ] as const;
 
@@ -545,6 +548,11 @@ export const DEFAULT_CONFIG: CodeGraphConfig = {
     // Scala
     '**/*.scala',
     '**/*.sc',
+    // Zig
+    '**/*.zig',
+    // Objective-C / Objective-C++
+    '**/*.m',
+    '**/*.mm',
   ],
   exclude: [
     // Version control
