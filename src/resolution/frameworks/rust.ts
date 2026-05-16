@@ -6,9 +6,22 @@
 
 import { Node } from '../../types';
 import { FrameworkResolver, UnresolvedRef, ResolvedRef, ResolutionContext } from '../types';
+import { stripCommentsForRegex } from '../strip-comments';
+import { getCargoWorkspaceCrateMap } from './cargo-workspace';
+
+const cargoWorkspaceMapCache = new WeakMap<ResolutionContext, Map<string, string>>();
+
+function getCachedCargoWorkspaceCrateMap(context: ResolutionContext): Map<string, string> {
+  const cached = cargoWorkspaceMapCache.get(context);
+  if (cached) return cached;
+  const map = getCargoWorkspaceCrateMap(context);
+  cargoWorkspaceMapCache.set(context, map);
+  return map;
+}
 
 export const rustResolver: FrameworkResolver = {
   name: 'rust',
+  languages: ['rust'],
 
   detect(context: ResolutionContext): boolean {
     // Check for Cargo.toml (Rust project signature)
@@ -59,10 +72,15 @@ export const rustResolver: FrameworkResolver = {
     if (/^[a-z_]+$/.test(ref.referenceName)) {
       const result = resolveModule(ref.referenceName, context);
       if (result) {
+        // Workspace-manifest hits are an exact crate-name -> crate-root
+        // mapping straight from Cargo.toml, so we trust them above
+        // name-matcher self-file matches (which otherwise win at 0.7
+        // because every file containing `use foo::...` has its own
+        // import node named `foo`).
         return {
           original: ref,
-          targetNodeId: result,
-          confidence: 0.6,
+          targetNodeId: result.targetId,
+          confidence: result.fromWorkspace ? 0.95 : 0.6,
           resolvedBy: 'framework',
         };
       }
@@ -71,24 +89,27 @@ export const rustResolver: FrameworkResolver = {
     return null;
   },
 
-  extractNodes(filePath: string, content: string): Node[] {
+  extract(filePath, content) {
+    if (!filePath.endsWith('.rs')) return { nodes: [], references: [] };
     const nodes: Node[] = [];
+    const references: UnresolvedRef[] = [];
     const now = Date.now();
+    const safe = stripCommentsForRegex(content, 'rust');
 
-    // Extract Actix-web routes
-    // #[get("/path")], #[post("/path")], etc.
-    const actixRoutePattern = /#\[(get|post|put|patch|delete)\s*\(\s*["']([^"']+)["']/g;
+    // Actix-web / Rocket attribute: #[get("/path")] fn handler(..)
+    // Capture the method, path, and the fn identifier that follows.
+    const attrRegex = /#\[(get|post|put|patch|delete|head|options)\s*\(\s*["']([^"']+)["'][^\]]*\)\]/g;
+    let match: RegExpExecArray | null;
+    while ((match = attrRegex.exec(safe)) !== null) {
+      const [, method, routePath] = match;
+      const line = safe.slice(0, match.index).split('\n').length;
+      const upper = method!.toUpperCase();
 
-    let match;
-    while ((match = actixRoutePattern.exec(content)) !== null) {
-      const [, method, path] = match;
-      const line = content.slice(0, match.index).split('\n').length;
-
-      nodes.push({
-        id: `route:${filePath}:${method!.toUpperCase()}:${path}:${line}`,
+      const routeNode: Node = {
+        id: `route:${filePath}:${line}:${upper}:${routePath}`,
         kind: 'route',
-        name: `${method!.toUpperCase()} ${path}`,
-        qualifiedName: `${filePath}::${method!.toUpperCase()}:${path}`,
+        name: `${upper} ${routePath}`,
+        qualifiedName: `${filePath}::route:${routePath}`,
         filePath,
         startLine: line,
         endLine: line,
@@ -96,49 +117,36 @@ export const rustResolver: FrameworkResolver = {
         endColumn: match[0].length,
         language: 'rust',
         updatedAt: now,
-      });
-    }
+      };
+      nodes.push(routeNode);
 
-    // Extract Rocket routes
-    // #[get("/path")], #[post("/path", ...)]
-    const rocketRoutePattern = /#\[(get|post|put|patch|delete|head|options)\s*\(\s*["']([^"']+)["']/g;
-
-    while ((match = rocketRoutePattern.exec(content)) !== null) {
-      const [, method, path] = match;
-      const line = content.slice(0, match.index).split('\n').length;
-
-      // Avoid duplicates from actix pattern
-      const routeId = `route:${filePath}:${method!.toUpperCase()}:${path}:${line}`;
-      if (!nodes.some((n) => n.id === routeId)) {
-        nodes.push({
-          id: routeId,
-          kind: 'route',
-          name: `${method!.toUpperCase()} ${path}`,
-          qualifiedName: `${filePath}::${method!.toUpperCase()}:${path}`,
+      const tail = safe.slice(match.index + match[0].length);
+      const fnMatch = tail.match(/\n\s*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)/);
+      if (fnMatch) {
+        references.push({
+          fromNodeId: routeNode.id,
+          referenceName: fnMatch[1]!,
+          referenceKind: 'references',
+          line,
+          column: 0,
           filePath,
-          startLine: line,
-          endLine: line,
-          startColumn: 0,
-          endColumn: match[0].length,
           language: 'rust',
-          updatedAt: now,
         });
       }
     }
 
-    // Extract Axum routes (method chaining style)
-    // .route("/path", get(handler))
-    const axumRoutePattern = /\.route\s*\(\s*["']([^"']+)["']\s*,\s*(get|post|put|patch|delete)/g;
+    // Axum: .route("/path", get(handler))
+    const axumRegex = /\.route\s*\(\s*"([^"]+)"\s*,\s*(get|post|put|patch|delete)\s*\(\s*(\w+)/g;
+    while ((match = axumRegex.exec(safe)) !== null) {
+      const [, routePath, method, handler] = match;
+      const line = safe.slice(0, match.index).split('\n').length;
+      const upper = method!.toUpperCase();
 
-    while ((match = axumRoutePattern.exec(content)) !== null) {
-      const [, path, method] = match;
-      const line = content.slice(0, match.index).split('\n').length;
-
-      nodes.push({
-        id: `route:${filePath}:${method!.toUpperCase()}:${path}:${line}`,
+      const routeNode: Node = {
+        id: `route:${filePath}:${line}:${upper}:${routePath}`,
         kind: 'route',
-        name: `${method!.toUpperCase()} ${path}`,
-        qualifiedName: `${filePath}::${method!.toUpperCase()}:${path}`,
+        name: `${upper} ${routePath}`,
+        qualifiedName: `${filePath}::route:${routePath}`,
         filePath,
         startLine: line,
         endLine: line,
@@ -146,10 +154,21 @@ export const rustResolver: FrameworkResolver = {
         endColumn: match[0].length,
         language: 'rust',
         updatedAt: now,
+      };
+      nodes.push(routeNode);
+
+      references.push({
+        fromNodeId: routeNode.id,
+        referenceName: handler!,
+        referenceKind: 'references',
+        line,
+        column: 0,
+        filePath,
+        language: 'rust',
       });
     }
 
-    return nodes;
+    return { nodes, references };
   },
 };
 
@@ -188,25 +207,32 @@ function resolveByNameAndKind(
   return kindFiltered[0]!.id;
 }
 
-function resolveModule(name: string, context: ResolutionContext): string | null {
+interface ModuleResolution {
+  targetId: string;
+  fromWorkspace: boolean;
+}
+
+function resolveModule(name: string, context: ResolutionContext): ModuleResolution | null {
   // Rust modules can be either mod.rs in a directory or name.rs
-  const possiblePaths = [
-    `src/${name}.rs`,
-    `src/${name}/mod.rs`,
+  const localPaths = [`src/${name}.rs`, `src/${name}/mod.rs`];
+
+  const workspaceCrates = getCachedCargoWorkspaceCrateMap(context);
+  const cratePath = workspaceCrates.get(name);
+  const workspacePaths = cratePath
+    ? [`${cratePath}/src/lib.rs`, `${cratePath}/src/main.rs`]
+    : [];
+
+  const candidates: Array<{ path: string; fromWorkspace: boolean }> = [
+    ...localPaths.map((path) => ({ path, fromWorkspace: false })),
+    ...workspacePaths.map((path) => ({ path, fromWorkspace: true })),
   ];
 
-  for (const modPath of possiblePaths) {
-    if (context.fileExists(modPath)) {
-      const nodes = context.getNodesInFile(modPath);
-      const modNode = nodes.find((n) => n.kind === 'module');
-      if (modNode) {
-        return modNode.id;
-      }
-      // If no explicit module node, return the first node in the file
-      if (nodes.length > 0) {
-        return nodes[0]!.id;
-      }
-    }
+  for (const { path: modPath, fromWorkspace } of candidates) {
+    if (!context.fileExists(modPath)) continue;
+    const nodes = context.getNodesInFile(modPath);
+    const modNode = nodes.find((n) => n.kind === 'module');
+    if (modNode) return { targetId: modNode.id, fromWorkspace };
+    if (nodes.length > 0) return { targetId: nodes[0]!.id, fromWorkspace };
   }
 
   return null;

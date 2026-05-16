@@ -24,6 +24,13 @@ npx @colbymchenry/codegraph
 
 <sub>Interactive installer configures Claude Code automatically</sub>
 
+#### Initialize Projects
+
+```bash
+cd your-project
+codegraph init -i
+```
+
 ![1_C_VYnhpys0UHrOuOgpgoyw](https://github.com/user-attachments/assets/f168182f-4d9a-44e0-94d7-08d018cc8a3a)
 
 </div>
@@ -87,9 +94,9 @@ All tests used Claude Opus 4.6 (1M context) with Claude Code v2.1.91. Each test 
 | Swift Compiler (Swift/C++) | 37 | 99.1k | 2m 8s | ~20 |
 
 **Key observations:**
-- With CodeGraph, the agent **never fell back to reading files** — it trusted the codegraph explore results completely
+- With CodeGraph, the agent **never fell back to reading files** — it trusted the codegraph_explore results completely
 - Without CodeGraph, agents spent most of their time on discovery (find, ls, grep) before they could even start reading relevant code
-- The Java codebase needed only **1 codegraph explore call** to answer the entire question
+- The Java codebase needed only **1 codegraph_explore call** to answer the entire question
 - Cross-language queries (Python+Rust) worked seamlessly — CodeGraph's graph traversal found connections across language boundaries
 - The Swift benchmark (Alamofire) traced a **9-step call chain** from `Session.request()` to `URLSession.dataTask()` — CodeGraph's graph traversal at depth 3 captured the full chain in one explore call
 - The **Swift Compiler** benchmark is the largest codebase tested (**25,874 files, 272,898 nodes**) — CodeGraph indexed it in under 4 minutes and the agent answered a complex cross-cutting question with **6 explore calls and zero file reads** in 35 seconds
@@ -105,10 +112,31 @@ All tests used Claude Opus 4.6 (1M context) with Claude Code v2.1.91. Each test 
 | **Smart Context Building** | One tool call returns entry points, related symbols, and code snippets — no expensive exploration agents |
 | **Full-Text Search** | Find code by name instantly across your entire codebase, powered by FTS5 |
 | **Impact Analysis** | Trace callers, callees, and the full impact radius of any symbol before making changes |
-| **Architecture Diagrams** | Generate system context, component, flow, and sequence diagrams from your code graph — D2 DSL with ASCII/SVG/PNG output |
 | **Always Fresh** | File watcher uses native OS events (FSEvents/inotify/ReadDirectoryChangesW) with debounced auto-sync — the graph stays current as you code, zero config |
-| **21+ Languages** | TypeScript, JavaScript, Python, Go, Rust, Java, C#, PHP, Ruby, C, C++, Swift, Kotlin, Dart, Svelte, Liquid, Pascal/Delphi, Zig, Objective-C |
+| **19+ Languages** | TypeScript, JavaScript, Python, Go, Rust, Java, C#, PHP, Ruby, C, C++, Swift, Kotlin, Dart, Svelte, Liquid, Pascal/Delphi |
+| **Framework-aware Routes** | Recognizes web-framework routing files and links URL patterns to their handlers across 13 frameworks |
 | **100% Local** | No data leaves your machine. No API keys. No external services. SQLite database only |
+
+---
+
+## Framework-aware Routes
+
+CodeGraph detects web-framework routing files and emits `route` nodes linked by `references` edges to their handler classes or functions. Querying callers of a view/controller now surfaces the URL pattern that binds it.
+
+| Framework | Shapes recognized |
+|---|---|
+| **Django** | `path()`, `re_path()`, `url()`, `include()` in `urls.py` (CBV `.as_view()`, dotted paths) |
+| **Flask** | `@app.route('/path', methods=[...])`, blueprint routes |
+| **FastAPI** | `@app.get(...)`, `@router.post(...)`, all standard methods |
+| **Express** | `app.get(...)`, `router.post(...)` with middleware chains |
+| **Laravel** | `Route::get()`, `Route::resource()`, `Controller@action`, tuple syntax |
+| **Rails** | `get '/x', to: 'users#index'`, hash-rocket `=>` syntax |
+| **Spring** | `@GetMapping`, `@PostMapping`, `@RequestMapping` on methods |
+| **Gin / chi / gorilla / mux** | `r.GET(...)`, `router.HandleFunc(...)` |
+| **Axum / actix / Rocket** | `.route("/x", get(handler))` |
+| **ASP.NET** | `[HttpGet("/x")]` attributes on action methods |
+| **Vapor** | `app.get("x", use: handler)` |
+| **React Router** / **SvelteKit** | Route component nodes |
 
 ---
 
@@ -121,32 +149,24 @@ npx @colbymchenry/codegraph
 ```
 
 The installer will:
-- Prompt to install `codegraph` globally
-- Configure the MCP server in `~/.claude.json` (optional, CLI is the primary interface)
+- Prompt to install `codegraph` globally (needed for the MCP server)
+- Configure the MCP server in `~/.claude.json`
 - Set up auto-allow permissions for CodeGraph tools
 - Add global instructions to `~/.claude/CLAUDE.md`
 - Optionally initialize your current project
 
-### 2. Initialize Projects
+### 2. Restart Claude Code
+
+Restart Claude Code for the MCP server to load.
+
+### 3. Initialize Projects
 
 ```bash
 cd your-project
 codegraph init -i
 ```
 
-That's it! Use `codegraph` CLI commands directly — no server restart needed. Code changes take effect after `npm run build`.
-
-<details>
-<summary><strong>CLI-First vs MCP</strong></summary>
-
-CodeGraph is **CLI-first**: agents call `codegraph` commands via Bash, which is more token-efficient than MCP tool calls. `npm run build` makes changes take effect immediately — no server restart.
-
-MCP mode is still available for tools that prefer it:
-```bash
-codegraph serve --mcp   # Start MCP server (optional)
-```
-
-</details>
+That's it! Claude Code will use CodeGraph tools automatically when a `.codegraph/` directory exists.
 
 <details>
 <summary><strong>Manual Setup (Alternative)</strong></summary>
@@ -156,7 +176,7 @@ codegraph serve --mcp   # Start MCP server (optional)
 npm install -g @colbymchenry/codegraph
 ```
 
-**Add to `~/.claude.json` (optional, for MCP mode):**
+**Add to `~/.claude.json`:**
 ```json
 {
   "mcpServers": {
@@ -165,6 +185,24 @@ npm install -g @colbymchenry/codegraph
       "command": "codegraph",
       "args": ["serve", "--mcp"]
     }
+  }
+}
+```
+
+**Add to `~/.claude/settings.json` (optional, for auto-allow):**
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp__codegraph__codegraph_search",
+      "mcp__codegraph__codegraph_context",
+      "mcp__codegraph__codegraph_callers",
+      "mcp__codegraph__codegraph_callees",
+      "mcp__codegraph__codegraph_impact",
+      "mcp__codegraph__codegraph_node",
+      "mcp__codegraph__codegraph_status",
+      "mcp__codegraph__codegraph_files"
+    ]
   }
 }
 ```
@@ -183,28 +221,25 @@ CodeGraph builds a semantic knowledge graph of codebases for faster, smarter cod
 
 ### If `.codegraph/` exists in the project
 
-CodeGraph is CLI-first — agents call `codegraph` commands via Bash, which is more token-efficient than MCP tool calls.
-
-**NEVER call `codegraph explore` or `codegraph context` directly in the main session.** These commands return large amounts of source code that fills up main session context. Instead, ALWAYS spawn an Explore agent for any exploration question.
+**NEVER call `codegraph_explore` or `codegraph_context` directly in the main session.** These tools return large amounts of source code that fills up main session context. Instead, ALWAYS spawn an Explore agent for any exploration question (e.g., "how does X work?", "explain the Y system", "where is Z implemented?").
 
 **When spawning Explore agents**, include this instruction in the prompt:
 
-> This project has CodeGraph initialized (.codegraph/ exists). Use `codegraph explore` as your PRIMARY command — it returns full source code sections from all relevant files in one call.
+> This project has CodeGraph initialized (.codegraph/ exists). Use `codegraph_explore` as your PRIMARY tool — it returns full source code sections from all relevant files in one call.
 >
 > **Rules:**
-> 1. Follow the explore call budget shown in the output — it scales automatically based on project size.
-> 2. Do NOT re-read files that codegraph explore already returned source code for. The source sections are complete and authoritative.
+> 1. Follow the explore call budget in the `codegraph_explore` tool description — it scales automatically based on project size.
+> 2. Do NOT re-read files that codegraph_explore already returned source code for. The source sections are complete and authoritative.
 > 3. Only fall back to grep/glob/read for files listed under "Additional relevant files" if you need more detail, or if codegraph returned no results.
 
-**The main session may only use these lightweight commands directly** (for targeted lookups before making edits, not for exploration):
+**The main session may only use these lightweight tools directly** (for targeted lookups before making edits, not for exploration):
 
-| Command | Use For |
-|---------|---------|
-| `codegraph query` | Find symbols by name |
-| `codegraph callers` / `codegraph callees` | Trace call flow |
-| `codegraph impact` | Check what's affected before editing |
-| `codegraph node` | Get a single symbol's details |
-| `codegraph architecture` | Understand project structure at different levels |
+| Tool | Use For |
+|------|---------|
+| `codegraph_search` | Find symbols by name |
+| `codegraph_callers` / `codegraph_callees` | Trace call flow |
+| `codegraph_impact` | Check what's affected before editing |
+| `codegraph_node` | Get a single symbol's details |
 
 ### If `.codegraph/` does NOT exist
 
@@ -221,7 +256,7 @@ At the start of a session, ask the user if they'd like to initialize CodeGraph:
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                        AI Agent                                  │
+│                        Claude Code                               │
 │                                                                  │
 │  "Implement user authentication"                                 │
 │           │                                                      │
@@ -234,16 +269,11 @@ At the start of a session, ask the user if they'd like to initialize CodeGraph:
             │                        │
             ▼                        ▼
 ┌───────────────────────────────────────────────────────────────────┐
-│                     CodeGraph CLI                                  │
+│                     CodeGraph MCP Server                          │
 │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐               │
-│  │   query     │  │   callers   │  │   explore   │               │
+│  │   Search    │  │   Callers   │  │   Context   │               │
 │  │  "auth"     │  │  "login()"  │  │  for task   │               │
 │  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘               │
-│         │                │                │                       │
-│  ┌─────────────┐         │                │                       │
-│  │ architecture│         │                │                       │
-│  │  D2 views   │         │                │                       │
-│  └──────┬──────┘         │                │                       │
 │         │                │                │                       │
 │         └────────────────┼────────────────┘                       │
 │                          ▼                                        │
@@ -262,9 +292,7 @@ At the start of a session, ask the user if they'd like to initialize CodeGraph:
 
 3. **Resolution** — After extraction, references are resolved: function calls → definitions, imports → source files, class inheritance, and framework-specific patterns.
 
-4. **Architecture Detection** — Package manifests (Cargo.toml, package.json, pyproject.toml, build.zig.zon, etc.) are scanned to detect project structure, monorepo boundaries, and container roles. Results feed into architecture views rendered by D2.
-
-5. **Auto-Sync** — The MCP server watches your project using native OS file events. Changes are debounced (2-second quiet window), filtered to source files only, and incrementally synced. For CLI usage, run `codegraph sync` after code changes to update the index.
+4. **Auto-Sync** — The MCP server watches your project using native OS file events. Changes are debounced (2-second quiet window), filtered to source files only, and incrementally synced. The graph stays fresh as you code — no configuration needed.
 
 ---
 
@@ -281,43 +309,9 @@ codegraph status [path]           # Show statistics
 codegraph query <search>          # Search symbols (--kind, --limit, --json)
 codegraph files [path]            # Show file structure (--format, --filter, --max-depth, --json)
 codegraph context <task>          # Build context for AI (--format, --max-nodes)
-codegraph explore <query>         # Deep exploration with grouped source code (--max-files)
-codegraph node <symbol>           # Get symbol details (--code for source, --json)
-codegraph callers <symbol>        # Find callers (--depth, --limit, --json)
-codegraph callees <symbol>        # Find callees (--depth, --limit, --json)
-codegraph impact <symbol>         # Analyze change impact radius (--depth, --json)
-codegraph architecture            # Generate architecture diagrams (D2)
 codegraph affected [files...]     # Find test files affected by changes (see below)
-codegraph serve --mcp             # Start MCP server (optional)
+codegraph serve --mcp             # Start MCP server
 ```
-
-### `codegraph architecture`
-
-Generates architecture diagrams using D2 DSL. Understand your project at different abstraction levels with ASCII, SVG, PNG, or D2 source output.
-
-```bash
-codegraph architecture --view context                                    # System overview + external dependencies
-codegraph architecture --view container                                  # System overview + database markers
-codegraph architecture --view component --scope src/mcp                  # Module-level class/interface structure
-codegraph architecture --view code --scope src/mcp                       # Class-level code structure
-codegraph architecture --view flow --entry-point handleSearch            # Call flow from entry point
-codegraph architecture --view sequence --entry-point handleSearch        # Component interaction sequence
-codegraph architecture --view context --format d2                        # D2 DSL source output
-codegraph architecture --view component --scope src/mcp --format svg     # SVG image output
-codegraph architecture --view container --format json                    # JSON structured output
-```
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `-v, --view <type>` | View type: context, container, component, code, flow, sequence | (required) |
-| `-s, --scope <path>` | Module path (required for component/code) | — |
-| `-e, --entry-point <symbol>` | Entry symbol name (required for flow/sequence) | — |
-| `-d, --depth <n>` | Traversal depth for flow/sequence | `5` |
-| `-n, --max-nodes <n>` | Max elements in diagram | `50` |
-| `-f, --format <fmt>` | Output format: ascii, d2, svg, png, json | `ascii` |
-| `-p, --path <path>` | Project path | current directory |
-
-**Recommended exploration path**: `context` → `component -s <scope>` → `flow -e <symbol>`
 
 ### `codegraph affected`
 
@@ -349,47 +343,20 @@ fi
 
 ---
 
-## MCP Tools (Optional)
+## MCP Tools
 
-When running as an MCP server (`codegraph serve --mcp`), CodeGraph exposes these tools. **CLI commands are preferred** — they're more token-efficient and require no server process.
+When running as an MCP server, CodeGraph exposes these tools to Claude Code:
 
 | Tool | Purpose |
 |------|---------|
 | `codegraph_search` | Find symbols by name across the codebase |
 | `codegraph_context` | Build relevant code context for a task |
-| `codegraph_explore` | Deep multi-file exploration with source code in a single call |
 | `codegraph_callers` | Find what calls a function |
 | `codegraph_callees` | Find what a function calls |
 | `codegraph_impact` | Analyze what code is affected by changing a symbol |
 | `codegraph_node` | Get details about a specific symbol (optionally with source code) |
 | `codegraph_files` | Get indexed file structure (faster than filesystem scanning) |
 | `codegraph_status` | Check index health and statistics |
-| `codegraph_architecture` | Generate architecture diagrams — context, container, component, code, flow, sequence |
-
-### `codegraph_architecture`
-
-Generate architecture views for understanding project structure at different abstraction levels. Rendered using D2 DSL with multiple output formats.
-
-| Parameter | Required | Description |
-|-----------|----------|-------------|
-| `view` | Yes | `context` \| `container` \| `component` \| `code` \| `flow` \| `sequence` |
-| `format` | No | `d2` (default for AI agents), `ascii` (terminal text), `svg` (image), `json` (structured) |
-| `scope` | For component/code | Directory path (e.g., `"src/mcp"`) |
-| `entryPoint` | For flow/sequence | Function/method name (e.g., `"handleSearch"`) |
-| `depth` | No | Traversal depth for flow/sequence (default: 5) |
-| `maxNodes` | No | Max elements in diagram (default: 50) |
-| `projectPath` | No | Path to a different indexed project |
-
-**View Types:**
-
-| View | What It Shows | Output |
-|------|---------------|--------|
-| `context` | System overview + directory-level dependencies + external deps | D2 diagram |
-| `container` | System overview + database markers | D2 diagram |
-| `component` | Module-level class/interface structure with `uses`/`implements` edges | D2 diagram |
-| `code` | Class-level code structure | D2 diagram |
-| `flow` | Call chain from an entry point | D2 diagram |
-| `sequence` | Component interaction timeline | D2 sequence diagram |
 
 ---
 
@@ -409,17 +376,6 @@ const results = cg.searchNodes('UserService');
 const callers = cg.getCallers(results[0].node.id);
 const context = await cg.buildContext('fix login bug', { maxNodes: 20, includeCode: true, format: 'markdown' });
 const impact = cg.getImpactRadius(results[0].node.id, 2);
-
-// Architecture diagrams (D2)
-const contextView = cg.getArchitecture({ view: 'context' });          // ASCII by default
-const containerView = cg.getArchitecture({ view: 'container' });
-const componentView = cg.getArchitecture({ view: 'component', scope: 'src/mcp' });
-const codeView = cg.getArchitecture({ view: 'code', scope: 'src/mcp' });
-const flowView = cg.getArchitecture({ view: 'flow', entryPoint: 'handleSearch' });
-const sequenceView = cg.getArchitecture({ view: 'sequence', entryPoint: 'handleSearch', depth: 5 });
-const d2View = cg.getArchitecture({ view: 'context', format: 'd2' });     // D2 DSL source
-const svgView = cg.getArchitecture({ view: 'container', format: 'svg' }); // SVG image
-const jsonView = cg.getArchitecture({ view: 'container', format: 'json' });  // JSON string
 
 cg.watch();   // auto-sync on file changes
 cg.unwatch(); // stop watching
@@ -470,10 +426,10 @@ The `.codegraph/config.json` file controls indexing:
 | C++ | `.cpp`, `.hpp`, `.cc` | Full support |
 | Swift | `.swift` | Full support |
 | Kotlin | `.kt`, `.kts` | Full support |
+| Scala | `.scala`, `.sc` | Full support (classes, traits, methods, type aliases, Scala 3 enums) |
 | Dart | `.dart` | Full support |
-| Zig | `.zig` | Full support |
-| Objective-C | `.m`, `.mm` | Full support |
 | Svelte | `.svelte` | Full support (script extraction, Svelte 5 runes, SvelteKit routes) |
+| Vue | `.vue` | Full support (script + script-setup extraction, Nuxt page/API/middleware routes) |
 | Liquid | `.liquid` | Full support |
 | Pascal / Delphi | `.pas`, `.dpr`, `.dpk`, `.lpr` | Full support (classes, records, interfaces, enums, DFM/FMX form files) |
 
@@ -483,9 +439,33 @@ The `.codegraph/config.json` file controls indexing:
 
 **Indexing is slow** — Check that `node_modules` and other large directories are excluded. Use `--quiet` to reduce output overhead.
 
-**MCP server not connecting** — Ensure the project is initialized/indexed, verify the path in your MCP config, and check that `codegraph serve --mcp` works from the command line. Note: CLI commands (`codegraph query`, `codegraph explore`, etc.) work without the MCP server.
+**Indexing is slow / MCP `database is locked` / WASM fallback active** — `codegraph` ships with a WASM SQLite fallback for environments where `better-sqlite3` (a native module, declared as `optionalDependencies`) can't install. The fallback is 5-10x slower than the native backend and uses a journal mode that lets writers block readers, so MCP queries can also hit `database is locked` while indexing runs. Run `codegraph status` and look at the `Backend:` line:
 
-**Missing symbols** — Run `codegraph sync` to update the index after file changes. The MCP server also auto-syncs on save if running. Check that the file's language is supported and isn't excluded by config patterns.
+- `Backend: native` — you're on the fast path, nothing to do.
+- `Backend: wasm` — you're on the slow fallback. Common causes: missing C build tools, prebuilt binary unavailable for your Node version, or your Node version changed after install. Fix:
+
+  ```bash
+  # macOS
+  xcode-select --install                                  # installs the C compiler
+
+  # Linux (Debian / Ubuntu)
+  sudo apt install build-essential python3 make
+
+  # Linux (RHEL / Fedora)
+  sudo yum groupinstall "Development Tools"
+
+  # Then rebuild on any platform:
+  npm rebuild better-sqlite3
+
+  # Or force-include as a hard dep:
+  npm install better-sqlite3 --save
+  ```
+
+  After the fix, `codegraph status` should show `Backend: native`.
+
+**MCP server not connecting** — Ensure the project is initialized/indexed, verify the path in your MCP config, and check that `codegraph serve --mcp` works from the command line.
+
+**Missing symbols** — The MCP server auto-syncs on save (wait a couple seconds). Run `codegraph sync` manually if needed. Check that the file's language is supported and isn't excluded by config patterns.
 
 ## License
 
