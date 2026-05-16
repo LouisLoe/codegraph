@@ -286,51 +286,103 @@ export const tools: ToolDefinition[] = [
   },
   {
     name: 'codegraph_architecture',
-    description: `Generate architecture views for understanding project structure at different abstraction levels. Rendered using D2 DSL.
-- 'context': System overview with directory-level dependencies and external deps
-- 'container': System overview with database markers
-- 'component': Module-level class/interface structure with uses/implements edges
-- 'code': Class-level code structure
-- 'flow': Call flow from an entry point
-- 'sequence': Interaction sequence between components
+    description: `Generate unified architecture diagram for understanding project structure.
 
-For AI agents: Start with 'context' to understand the system, then drill into 'component' with a scope to see class-level details, then use 'flow' to trace call chains.
-IMPORTANT format selection: Default is 'd2' (D2 DSL, for AI agent consumption and editing). Use 'ascii' when the human user wants to see a terminal-friendly text diagram. Use 'svg' for image output. Use 'json' ONLY when you need structured data for programmatic processing.`,
+For AI agents: Start with architecture to understand the system, then drill into specific scopes.
+IMPORTANT: Default format is 'd2' for AI consumption. Use 'ascii' for human terminal display.`,
     inputSchema: {
       type: 'object' as const,
       properties: {
-        view: {
+        scope: {
           type: 'string',
-          description: 'Architecture view: context|container|component|code|flow|sequence',
-          enum: ['context', 'container', 'component', 'code', 'flow', 'sequence'],
+          description: 'Component/directory path for scoped boundary view (e.g., "src/mcp")',
         },
         format: {
           type: 'string',
-          description: "Output format: 'd2' (D2 DSL, default for AI agents), 'ascii' (text diagram via D2, for human terminal display), 'svg' (image), 'json' (structured data)",
-          enum: ['ascii', 'd2', 'svg', 'png', 'json'],
+          description: "Output format: 'd2' (default for AI), 'ascii' (terminal), 'svg'/'png' (images), 'json' (structured data)",
+          enum: ['d2', 'ascii', 'svg', 'png', 'json'],
           default: 'd2',
         },
-        scope: {
-          type: 'string',
-          description: 'Module/directory path for component/code views (e.g., "src/mcp")',
+        maxNodes: {
+          type: 'number',
+          description: 'Maximum elements in diagram',
+          default: 50,
         },
+        maxDepth: {
+          type: 'number',
+          description: 'Submodule depth',
+          default: 2,
+        },
+        symbols: {
+          type: 'string',
+          description: 'Symbol display mode',
+          enum: ['none', 'important', 'all'],
+          default: 'important',
+        },
+        projectPath: projectPathProperty,
+      },
+    },
+  },
+  {
+    name: 'codegraph_flow',
+    description: 'Generate control flow diagram from an entry point. Shows call chains and execution paths.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
         entryPoint: {
           type: 'string',
-          description: 'Entry point symbol name for flow/sequence views (e.g., "handleSearch")',
+          description: 'Entry point symbol name (e.g., "handleSearch", "main")',
         },
-        depth: {
+        format: {
+          type: 'string',
+          description: "Output format: 'd2' (default for AI), 'ascii' (terminal), 'svg'/'png' (images), 'json' (structured data)",
+          enum: ['d2', 'ascii', 'svg', 'png', 'json'],
+          default: 'd2',
+        },
+        maxDepth: {
           type: 'number',
-          description: 'Traversal depth for flow/sequence views (default: 5)',
+          description: 'Traversal depth',
           default: 5,
         },
         maxNodes: {
           type: 'number',
-          description: 'Maximum elements in diagram (default: 50)',
+          description: 'Maximum nodes',
           default: 50,
         },
         projectPath: projectPathProperty,
       },
-      required: ['view'],
+      required: ['entryPoint'],
+    },
+  },
+  {
+    name: 'codegraph_sequence',
+    description: 'Generate sequence diagram from an entry point. Shows interaction between components over time.',
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        entryPoint: {
+          type: 'string',
+          description: 'Entry point symbol name',
+        },
+        format: {
+          type: 'string',
+          description: "Output format: 'd2' (default for AI), 'ascii' (terminal), 'svg'/'png' (images), 'json' (structured data)",
+          enum: ['d2', 'ascii', 'svg', 'png', 'json'],
+          default: 'd2',
+        },
+        maxDepth: {
+          type: 'number',
+          description: 'Traversal depth',
+          default: 5,
+        },
+        maxNodes: {
+          type: 'number',
+          description: 'Maximum nodes',
+          default: 50,
+        },
+        projectPath: projectPathProperty,
+      },
+      required: ['entryPoint'],
     },
   },
 ];
@@ -479,6 +531,10 @@ export class ToolHandler {
           return await this.handleFiles(args);
         case 'codegraph_architecture':
           return await this.handleArchitecture(args);
+        case 'codegraph_flow':
+          return await this.handleFlow(args);
+        case 'codegraph_sequence':
+          return await this.handleSequence(args);
         default:
           return this.errorResult(`Unknown tool: ${toolName}`);
       }
@@ -1114,35 +1170,76 @@ export class ToolHandler {
    */
   private async handleArchitecture(args: Record<string, unknown>): Promise<ToolResult> {
     const cg = this.getCodeGraph(args.projectPath as string | undefined);
-    const view = this.validateString(args.view, 'view');
-    const format = (args.format as 'ascii' | 'd2' | 'svg' | 'png' | 'json') || 'd2';
     const scope = args.scope as string | undefined;
-    const entryPoint = args.entryPoint as string | undefined;
-    const depth = (args.depth as number) ?? 5;
+    const format = (args.format as 'ascii' | 'd2' | 'svg' | 'png' | 'json') || 'd2';
     const maxNodes = (args.maxNodes as number) ?? 50;
-
-    if (typeof view !== 'string') return view;
-
-    if (['component', 'code'].includes(view) && !scope) {
-      return this.errorResult("'scope' parameter is required for component and code views. Specify a directory path (e.g., 'src/mcp').");
-    }
-    if (['flow', 'sequence'].includes(view) && !entryPoint) {
-      return this.errorResult("'entryPoint' parameter is required for flow and sequence views. Specify a function/method name.");
-    }
+    const maxDepth = (args.maxDepth as number) ?? 2;
+    const symbols = (args.symbols as 'none' | 'important' | 'all') || 'important';
 
     try {
       const result = cg.getArchitecture({
-        view: view as any,
-        format,
         scope,
-        entryPoint,
-        depth,
+        format,
         maxNodes,
+        maxDepth,
+        symbols,
       });
 
       return this.textResult(result);
     } catch (err) {
       return this.errorResult(`Architecture generation failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /**
+   * Handle codegraph_flow
+   */
+  private async handleFlow(args: Record<string, unknown>): Promise<ToolResult> {
+    const entryPoint = this.validateString(args.entryPoint, 'entryPoint');
+    if (typeof entryPoint !== 'string') return entryPoint;
+
+    const cg = this.getCodeGraph(args.projectPath as string | undefined);
+    const format = (args.format as 'ascii' | 'd2' | 'svg' | 'png' | 'json') || 'd2';
+    const maxDepth = (args.maxDepth as number) ?? 5;
+    const maxNodes = (args.maxNodes as number) ?? 50;
+
+    try {
+      const result = cg.getFlow({
+        entryPoint,
+        format,
+        maxDepth,
+        maxNodes,
+      });
+
+      return this.textResult(result);
+    } catch (err) {
+      return this.errorResult(`Flow generation failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /**
+   * Handle codegraph_sequence
+   */
+  private async handleSequence(args: Record<string, unknown>): Promise<ToolResult> {
+    const entryPoint = this.validateString(args.entryPoint, 'entryPoint');
+    if (typeof entryPoint !== 'string') return entryPoint;
+
+    const cg = this.getCodeGraph(args.projectPath as string | undefined);
+    const format = (args.format as 'ascii' | 'd2' | 'svg' | 'png' | 'json') || 'd2';
+    const maxDepth = (args.maxDepth as number) ?? 5;
+    const maxNodes = (args.maxNodes as number) ?? 50;
+
+    try {
+      const result = cg.getSequence({
+        entryPoint,
+        format,
+        maxDepth,
+        maxNodes,
+      });
+
+      return this.textResult(result);
+    } catch (err) {
+      return this.errorResult(`Sequence generation failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 

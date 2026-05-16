@@ -49,8 +49,20 @@ import { GraphTraverser, GraphQueryManager } from './graph';
 import { ContextBuilder, createContextBuilder } from './context';
 import { Mutex, FileLock } from './utils';
 import { FileWatcher, WatchOptions } from './sync';
-import { ArchitectureBuilder, formatArchitectureOutput, AggregationContext } from './architecture';
-import type { ArchitectureOptions } from './architecture';
+import {
+  ArchitectureModelBuilder,
+  ArchitectureDetector,
+  renderD2,
+  generateArchitectureD2,
+  generateFlowD2,
+  generateSequenceD2,
+} from './architecture';
+import { ArchitectureContextImpl } from './architecture/context-impl';
+import type {
+  ArchitectureOptions,
+  FlowOptions,
+  SequenceOptions,
+} from './architecture/model';
 
 // Re-export types for consumers
 export * from './types';
@@ -137,7 +149,6 @@ export class CodeGraph {
   private graphManager: GraphQueryManager;
   private traverser: GraphTraverser;
   private contextBuilder: ContextBuilder;
-  private architectureBuilder: ArchitectureBuilder | null = null;
 
   // Mutex for preventing concurrent indexing operations (in-process)
   private indexMutex = new Mutex();
@@ -176,31 +187,13 @@ export class CodeGraph {
   // Lifecycle Methods
   // ===========================================================================
 
-  private getArchitectureBuilder(): ArchitectureBuilder {
-    if (!this.architectureBuilder) {
-      const ctx = this.createAggregationContext();
-      const frameworks = this.getDetectedFrameworks();
-      this.architectureBuilder = new ArchitectureBuilder(this.projectRoot, ctx, frameworks);
-    }
-    return this.architectureBuilder;
-  }
-
-  private createAggregationContext(): AggregationContext {
-    return {
-      getNodesByKind: (kind: string) => this.queries.getNodesByKind(kind as any),
-      getNodesInFile: (filePath: string) => this.queries.getNodesByFile(filePath),
-      getModuleStructure: () => this.graphManager.getModuleStructure(),
-      getFileDependencies: (filePath: string) => this.graphManager.getFileDependencies(filePath),
-      getFileDependents: (filePath: string) => this.graphManager.getFileDependents(filePath),
-      getExportedSymbols: (filePath: string) => this.graphManager.getExportedSymbols(filePath),
-      getAllFilePaths: () => this.queries.getAllFilePaths(),
-      getStats: () => this.queries.getStats(),
-      traverseBFS: (startId: string, options?: any) => this.traverser.traverseBFS(startId, options),
-      getTypeHierarchy: (nodeId: string) => this.traverser.getTypeHierarchy(nodeId),
-      getChildren: (nodeId: string) => this.traverser.getChildren(nodeId).map(n => ({ id: n.id, name: n.name, kind: n.kind, filePath: n.filePath, signature: n.signature })),
-      findRelevantContext: (query: string, options?: any) => this.contextBuilder.findRelevantContext(query, options),
-      getCode: (nodeId: string) => this.contextBuilder.getCode(nodeId),
-    };
+  private createArchitectureContext() {
+    return new ArchitectureContextImpl(
+      this.projectRoot,
+      this.queries,
+      this.traverser,
+      this.graphManager
+    );
   }
 
   /**
@@ -903,10 +896,69 @@ export class CodeGraph {
   }
 
   getArchitecture(options: ArchitectureOptions): string {
-    const builder = this.getArchitectureBuilder();
-    const d2Source = builder.buildD2(options);
-    const format = options.format ?? 'ascii';
-    return formatArchitectureOutput(d2Source, format as any);
+    const builder = new ArchitectureModelBuilder(
+      this.projectRoot,
+      this.createArchitectureContext(),
+      new ArchitectureDetector(this.projectRoot, this.getDetectedFrameworks())
+    );
+
+    const model = builder.buildModel(options);
+
+    // If json format, return the model directly
+    if (options.format === 'json') {
+      return JSON.stringify(model, null, 2);
+    }
+
+    // Generate D2 DSL from model
+    const d2Source = generateArchitectureD2(model, { format: options.format ?? 'd2' });
+
+    // For d2 format, return DSL directly
+    if (options.format === 'd2') {
+      return d2Source;
+    }
+
+    // For other formats, render through D2 CLI
+    return renderD2(d2Source, { format: options.format ?? 'd2' });
+  }
+
+  getFlow(options: FlowOptions): string {
+    const ctx = this.createArchitectureContext();
+
+    const d2Source = generateFlowD2(
+      this.projectRoot,
+      ctx as any,
+      {
+        entryPoint: options.entryPoint,
+        depth: options.maxDepth ?? 5,
+        maxNodes: options.maxNodes ?? 50,
+      }
+    );
+
+    if (options.format === 'd2' || options.format === 'json') {
+      return d2Source;
+    }
+
+    return renderD2(d2Source, { format: options.format ?? 'd2' });
+  }
+
+  getSequence(options: SequenceOptions): string {
+    const ctx = this.createArchitectureContext();
+
+    const d2Source = generateSequenceD2(
+      this.projectRoot,
+      ctx as any,
+      {
+        entryPoint: options.entryPoint,
+        depth: options.maxDepth ?? 5,
+        maxNodes: options.maxNodes ?? 50,
+      }
+    );
+
+    if (options.format === 'd2' || options.format === 'json') {
+      return d2Source;
+    }
+
+    return renderD2(d2Source, { format: options.format ?? 'd2' });
   }
 
   /**
@@ -1016,6 +1068,9 @@ export class CodeGraph {
     removeDirectory(this.projectRoot);
   }
 }
+
+// Export architecture types
+export type { ArchitectureOptions, FlowOptions, SequenceOptions } from './architecture/model';
 
 // Default export
 export default CodeGraph;

@@ -4,6 +4,7 @@
  * Higher-level query functions built on top of traversal algorithms.
  */
 
+import * as path from 'path';
 import { Node, Edge, Context, Subgraph, EdgeKind } from '../types';
 import { QueryBuilder } from '../db/queries';
 import { GraphTraverser } from './traversal';
@@ -117,19 +118,42 @@ export class GraphQueryManager {
    */
   getFileDependencies(filePath: string): string[] {
     const nodes = this.queries.getNodesByFile(filePath);
-    const fileNode = nodes.find((n) => n.kind === 'file');
-
-    if (!fileNode) {
-      return [];
-    }
-
     const dependencies = new Set<string>();
-    const importEdges = this.queries.getOutgoingEdges(fileNode.id, ['imports']);
+    const allFiles = new Set(this.queries.getAllFilePaths());
 
-    for (const edge of importEdges) {
-      const targetNode = this.queries.getNodeById(edge.target);
-      if (targetNode && targetNode.filePath !== filePath) {
-        dependencies.add(targetNode.filePath);
+    for (const node of nodes) {
+      if (node.kind !== 'import') continue;
+
+      const moduleName = node.qualifiedName || node.name;
+      if (!moduleName) continue;
+
+      // Skip external packages (no local file to resolve to)
+      if (!moduleName.startsWith('.') && !moduleName.startsWith('/')) continue;
+
+      const dir = path.dirname(filePath);
+      const resolved = path.normalize(path.join(dir, moduleName));
+
+      const candidates = [
+        resolved,
+        resolved + '.ts',
+        resolved + '.tsx',
+        resolved + '.js',
+        resolved + '.jsx',
+        resolved + '.mjs',
+        resolved + '.cjs',
+        path.join(resolved, 'index.ts'),
+        path.join(resolved, 'index.tsx'),
+        path.join(resolved, 'index.js'),
+        path.join(resolved, 'index.jsx'),
+        path.join(resolved, 'index.mjs'),
+        path.join(resolved, 'index.cjs'),
+      ];
+
+      for (const candidate of candidates) {
+        if (allFiles.has(candidate)) {
+          dependencies.add(candidate);
+          break;
+        }
       }
     }
 
@@ -145,31 +169,14 @@ export class GraphQueryManager {
    * @returns Array of file paths that depend on this file
    */
   getFileDependents(filePath: string): string[] {
-    const nodes = this.queries.getNodesByFile(filePath);
     const dependents = new Set<string>();
+    const allFilePaths = this.queries.getAllFilePaths();
 
-    // Check file-level incoming import edges (file:X imports file:Y)
-    const fileNode = nodes.find((n) => n.kind === 'file');
-    if (fileNode) {
-      const incomingFileEdges = this.queries.getIncomingEdges(fileNode.id, ['imports']);
-      for (const edge of incomingFileEdges) {
-        const sourceNode = this.queries.getNodeById(edge.source);
-        if (sourceNode && sourceNode.filePath !== filePath) {
-          dependents.add(sourceNode.filePath);
-        }
-      }
-    }
-
-    // Also check node-level imports of exported symbols
-    for (const node of nodes) {
-      if (node.isExported) {
-        const incomingEdges = this.queries.getIncomingEdges(node.id, ['imports']);
-        for (const edge of incomingEdges) {
-          const sourceNode = this.queries.getNodeById(edge.source);
-          if (sourceNode && sourceNode.filePath !== filePath) {
-            dependents.add(sourceNode.filePath);
-          }
-        }
+    for (const otherFile of allFilePaths) {
+      if (otherFile === filePath) continue;
+      const deps = this.getFileDependencies(otherFile);
+      if (deps.includes(filePath)) {
+        dependents.add(otherFile);
       }
     }
 

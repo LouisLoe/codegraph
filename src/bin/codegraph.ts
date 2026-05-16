@@ -1286,23 +1286,29 @@ program
     await runInstaller();
   });
 
+// =============================================================================
+// Architecture Commands
+// =============================================================================
+
+/**
+ * codegraph architecture
+ * Generate unified architecture diagram (overall or scoped)
+ */
 program
   .command('architecture')
-  .description('Generate architecture diagrams using D2')
-  .requiredOption('-v, --view <view>', 'View: context|container|component|code|flow|sequence|layered')
-  .option('-s, --scope <path>', 'Module path for component/code views')
-  .option('-e, --entry-point <symbol>', 'Entry point for flow/sequence views')
-  .option('-d, --depth <number>', 'Traversal depth (default: 5)', '5')
-  .option('-n, --max-nodes <number>', 'Max elements in diagram', '50')
-  .option('-f, --format <format>', 'Output format: ascii|d2|svg|png|json', 'ascii')
+  .description('Generate unified architecture diagram (overall or scoped)')
+  .option('-s, --scope <path>', 'Component/directory path for scoped boundary view')
+  .option('-f, --format <format>', 'Output format: d2|ascii|svg|png|json', 'd2')
+  .option('-n, --max-nodes <number>', 'Maximum nodes', '50')
+  .option('-d, --max-depth <number>', 'Submodule depth', '2')
+  .option('--symbols <mode>', 'Symbol display: none|important|all', 'important')
   .option('-p, --path <path>', 'Project path')
   .action(async (options: {
-    view: string;
     scope?: string;
-    entryPoint?: string;
-    depth?: string;
-    maxNodes?: string;
     format?: string;
+    maxNodes?: string;
+    maxDepth?: string;
+    symbols?: string;
     path?: string;
   }) => {
     const projectPath = resolveProjectPath(options.path);
@@ -1317,12 +1323,11 @@ program
       const cg = await CodeGraph.open(projectPath);
 
       const result = cg.getArchitecture({
-        view: options.view as any,
-        format: (options.format as 'ascii' | 'd2' | 'svg' | 'png' | 'json') || 'ascii',
         scope: options.scope,
-        entryPoint: options.entryPoint,
-        depth: parseInt(options.depth || '5', 10),
+        format: (options.format as 'd2' | 'ascii' | 'svg' | 'png' | 'json') || 'd2',
         maxNodes: parseInt(options.maxNodes || '50', 10),
+        maxDepth: parseInt(options.maxDepth || '2', 10),
+        symbols: (options.symbols as 'none' | 'important' | 'all') || 'important',
       });
 
       console.log(result);
@@ -1330,6 +1335,98 @@ program
       cg.destroy();
     } catch (err) {
       error(`Architecture generation failed: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+  });
+
+/**
+ * codegraph flow
+ * Generate control flow diagram from entry point
+ */
+program
+  .command('flow')
+  .description('Generate control flow diagram from entry point')
+  .requiredOption('-e, --entry-point <symbol>', 'Entry point symbol name')
+  .option('-f, --format <format>', 'Output format: d2|ascii|svg|png|json', 'ascii')
+  .option('-d, --depth <number>', 'Traversal depth', '5')
+  .option('-n, --max-nodes <number>', 'Maximum nodes', '50')
+  .option('-p, --path <path>', 'Project path')
+  .action(async (options: {
+    entryPoint: string;
+    format?: string;
+    depth?: string;
+    maxNodes?: string;
+    path?: string;
+  }) => {
+    const projectPath = resolveProjectPath(options.path);
+
+    try {
+      if (!isInitialized(projectPath)) {
+        error(`CodeGraph not initialized in ${projectPath}`);
+        process.exit(1);
+      }
+
+      const { default: CodeGraph } = await loadCodeGraph();
+      const cg = await CodeGraph.open(projectPath);
+
+      const result = cg.getFlow({
+        entryPoint: options.entryPoint,
+        format: (options.format as 'd2' | 'ascii' | 'svg' | 'png' | 'json') || 'ascii',
+        maxDepth: parseInt(options.depth || '5', 10),
+        maxNodes: parseInt(options.maxNodes || '50', 10),
+      });
+
+      console.log(result);
+
+      cg.destroy();
+    } catch (err) {
+      error(`Flow generation failed: ${err instanceof Error ? err.message : String(err)}`);
+      process.exit(1);
+    }
+  });
+
+/**
+ * codegraph sequence
+ * Generate sequence diagram from entry point
+ */
+program
+  .command('sequence')
+  .description('Generate sequence diagram from entry point')
+  .requiredOption('-e, --entry-point <symbol>', 'Entry point symbol name')
+  .option('-f, --format <format>', 'Output format: d2|ascii|svg|png|json', 'ascii')
+  .option('-d, --depth <number>', 'Traversal depth', '5')
+  .option('-n, --max-nodes <number>', 'Maximum nodes', '50')
+  .option('-p, --path <path>', 'Project path')
+  .action(async (options: {
+    entryPoint: string;
+    format?: string;
+    depth?: string;
+    maxNodes?: string;
+    path?: string;
+  }) => {
+    const projectPath = resolveProjectPath(options.path);
+
+    try {
+      if (!isInitialized(projectPath)) {
+        error(`CodeGraph not initialized in ${projectPath}`);
+        process.exit(1);
+      }
+
+      const { default: CodeGraph } = await loadCodeGraph();
+      const cg = await CodeGraph.open(projectPath);
+
+      const result = cg.getSequence({
+        entryPoint: options.entryPoint,
+        format: (options.format as 'd2' | 'ascii' | 'svg' | 'png' | 'json') || 'ascii',
+        maxDepth: parseInt(options.depth || '5', 10),
+        maxNodes: parseInt(options.maxNodes || '50', 10),
+      });
+
+      console.log(result);
+
+      cg.destroy();
+    } catch (err) {
+      error(`Sequence generation failed: ${err instanceof Error ? err.message : String(err)}`);
       process.exit(1);
     }
   });

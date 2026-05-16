@@ -46,3 +46,45 @@
 - tree-sitter-wasms@0.1.13 (2025-10-07)：早于 Zig 0.16.0 (2026-04-13)，不含 0.16 新语法支持（@Struct, @Enum 等新内置函数），但核心语法结构（fn, struct, enum, call）未变，不影响主要提取功能。
 
 - web-tree-sitter@0.25.10：受 tree-sitter #5547 影响（scratch_query_cursor native 内存泄漏），影响 Node 18/20/22/24 全版本。上游尚未修复。
+
+## Flow Summarizer 实现
+
+### 核心流程检测策略
+
+**Step 1: 入口符号识别**
+- 使用 `DEFAULT_ENTRY_PATTERNS` 匹配入口符号名
+- 支持 `main`, `run`, `start`, `execute`, `handle*`, `*Handler`, `*Command`, `*Route`, `*Controller` 等模式
+- 同时搜索 entry components 内节点和全局搜索
+
+**Step 2: BFS 调用图遍历**
+- 从入口符号开始 BFS（`context.traverseBFS`）
+- 深度限制 5，边类型限制为 `calls` 和 `control_flow`
+- 将节点路径映射到组件级别，记录跨组件调用链
+
+**Step 3: 基础设施噪声过滤**
+- 使用 `DEFAULT_INFRASTRUCTURE_FILTERS` 过滤：`core`, `config`, `storage`, `util`, `helper`, `common`, `shared` 等
+- 过滤后路径至少保留 2 个组件才有效
+
+**Step 4: 路径聚类**
+- 按起点-终点聚类相似路径
+- 每个聚类选择频率最高或最长的代表路径
+- 更新频率为聚类大小
+
+**Step 5: 流程选择**
+- 最多返回 8 条核心流程（默认）
+- 评分算法考虑：频率、路径长度、入口点重要性
+- 优先选择覆盖不同业务场景的流程（不同入口点和路径长度）
+
+### 流程类型推断
+
+- `command_flow`: CLI 命令处理器（entry 包含 command/cli/handle）
+- `request_flow`: API 端点（entry 包含 route/api/controller）
+- `event_flow`: 事件处理器（entry 包含 event/listen/on）
+- `data_flow`: 默认数据流
+
+### 文件位置
+
+- 实现：`src/architecture/flow-summarizer.ts`
+- 导出：`src/architecture/index.ts`
+- 类型定义：`src/architecture/model.ts`（ArchitectureFlow, FlowDetectionOptions）
+- 接口定义：`src/architecture/context.ts`（ArchitectureContext, NodeInfo）

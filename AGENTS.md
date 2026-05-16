@@ -6,15 +6,18 @@
 - **不要偷懒** — 找到根因，不要临时修补，达到资深开发者标准
 - **约束即资产** — 禁令清单是项目最重要的文档，比代码更有价值
 - **人是裁判，不是球员** — 遇到不确定的决策，暂停并提交审批，不要自行判断
+- **长期+全局最优主义** - 模块设计、Bug 修改，都必须面向长期和全局最优，不要在局部钻营
+- **以百倍效率评估** - 评估工作量和划分工作阶段时，不要用人类工作基线，请默认以 100倍人类效率评估
+- **一步到位，模块拼接** - 架构设计、开发方案和计划，不要用人类分步迭代演进的方式，请用模块拼装+每个模块一步到位的方式。即不要一点点的分布迭代完成一个模块，而应一步到位完成一个模块开发，然后模块与模块直接可以快速拼接完成整体开发
+
 
 ---
 
 ## Subagent策略
-
 - 尽量使用子代理 Subagent，让主对话的上下文只呈现结论
-- 把研究、探索、并行分析这些工作分给子代理 Subagent
-- 把编译、问题定位、提交git这些工作分给子代理 Subagent
-- 复杂问题就通过子代理 Subagent投入更多算力
+**长时任务、长输出任务分包**
+- 把编码、编译、问题定位、提交git，以及研究、探索、分析都分给子代理 Subagent
+- 复杂问题通过子代理 Subagent投入分析、排查和解决
 - 每个子代理 Subagent只做一个任务，以保持专注执行
 - **所有子代理 Subagent继承完整禁令清单，没有例外**
 
@@ -72,28 +75,46 @@
 ## CodeGraph MCP 工具
 
 通过 MCP 工具调用 CodeGraph 进行代码探索和语义分析。
+如果项目中不存在 .codegraph 目录，就先运行一下 codegraph init，创建索引
 
 ### 可用工具
 
 | 工具 | 用途 |
 |------|------|
-| `query` | 搜索符号 |
-| `context` | 为任务构建上下文 |
-| `explore` | 深度探索 |
-| `callers` | 查找调用者 |
-| `callees` | 查找被调用者 |
-| `impact` | 分析变更影响 |
-| `node` | 获取符号详情 |
-| `files` | 获取项目结构 |
-| `status` | 检查索引状态 |
-| `architecture` | 生成架构图 |
-| `sync` | 增量同步 |
-| `affected` | 查找受影响测试 |
+| `codegraph_search` | 搜索符号 |
+| `codegraph_context` | 为任务构建上下文 |
+| `codegraph_explore` | 深度探索 |
+| `codegraph_callers` | 查找调用者 |
+| `codegraph_callees` | 查找被调用者 |
+| `codegraph_impact` | 分析变更影响 |
+| `codegraph_node` | 获取符号详情 |
+| `codegraph_files` | 获取项目结构 |
+| `codegraph_status` | 检查索引状态 |
+| `codegraph_architecture` | 生成统一架构图（整体或 scoped） |
+| `codegraph_flow` | 生成控制流图 |
+| `codegraph_sequence` | 生成时序图 |
 
 ### 使用原则
 
-1. **搜索 → 探索** — 先用 `query` 找符号，再用 `explore` 深入
-2. **影响分析优先** — 修改前用 `impact` 评估影响范围
-3. **Subagent 中探索** — `explore`/`context` 返回大量源码，优先在子代理中使用
+1. **搜索 → 探索** — 先用 `codegraph_search` 找符号，再用 `codegraph_explore` 深入
+2. **影响分析优先** — 修改前用 `codegraph_impact` 评估影响范围
+3. **Subagent 中探索** — `codegraph_explore` 返回大量源码，优先在子代理中使用
 4. **`--json`** — 需要结构化输出时加此参数
-5. **同步索引** — 文件修改后需运行 `sync` 更新索引
+
+### Architecture 工具使用指南
+
+**统一架构图** (`codegraph_architecture`):
+- **无 scope**：生成整体架构图，显示所有组件按功能域分组
+- **有 scope**：生成组件边界架构，显示该组件的外部调用者和依赖
+- **format 选择**：默认 'd2' 给 AI，'ascii' 给人类看，'json' 获取结构化数据
+- **symbols**：'important'（默认）显示每组件 2-4 个重要符号
+
+**控制流图** (`codegraph_flow`):
+- 需要 `entryPoint` 参数：入口符号名
+- 从入口点开始追踪调用链
+- 适合理解执行流程
+
+**时序图** (`codegraph_sequence`):
+- 需要 `entryPoint` 参数
+- 显示组件间交互序列
+- 适合理解调用关系

@@ -1,13 +1,9 @@
-export type C4View = 'context' | 'container' | 'component' | 'code' | 'flow' | 'sequence' | 'layered';
-
-export interface ArchitectureOptions {
-  view: C4View;
-  scope?: string;
-  entryPoint?: string;
-  depth?: number;
-  maxNodes?: number;
-  format?: 'ascii' | 'd2' | 'svg' | 'png' | 'json';
-}
+/**
+ * Detection-related types for architecture analysis
+ * 
+ * These types are used by the ArchitectureDetector to identify
+ * project structure, frameworks, and patterns.
+ */
 
 export type PackageEcosystem =
   | 'cargo'
