@@ -56,7 +56,7 @@ export function renderD2(d2Source: string, options: D2RenderOptions): string {
   try {
     const result = execSync(
       `d2 --stdout-format ${ext} - -`,
-      { input: d2Source, encoding: 'buffer', timeout }
+      { input: d2Source, timeout }
     );
     return result.toString('utf-8');
   } catch (err) {
