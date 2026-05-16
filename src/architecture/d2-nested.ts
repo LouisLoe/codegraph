@@ -4,6 +4,8 @@ import type {
   ArchitectureGroup,
   ExternalNode,
   ArchitectureEdge,
+  ArchitectureFlow,
+  ImportantSymbol,
 } from './model';
 
 /**
@@ -38,7 +40,7 @@ export class NestedD2Renderer {
     // Render ungrouped components at root level
     for (const comp of model.components) {
       if (!groupedComponentIds.has(comp.id)) {
-        this.renderComponent(lines, comp, '  ');
+        this.renderComponent(lines, comp, model.symbols, '  ');
       }
     }
 
@@ -54,7 +56,7 @@ export class NestedD2Renderer {
     }
 
     // Edges
-    this.renderEdges(lines, model.edges);
+    this.renderEdges(lines, model.edges, model.flows);
 
     return lines.join('\n');
   }
@@ -70,7 +72,7 @@ export class NestedD2Renderer {
     for (const compId of group.componentIds) {
       const comp = model.components.find(c => c.id === compId);
       if (comp) {
-        this.renderComponent(lines, comp, indent + '  ');
+        this.renderComponent(lines, comp, model.symbols, indent + '  ');
       }
     }
     lines.push(`${indent}}`);
@@ -79,12 +81,14 @@ export class NestedD2Renderer {
   private renderComponent(
     lines: string[],
     comp: ArchitectureComponent,
+    symbols: ImportantSymbol[],
     indent: string
   ): void {
     const compId = this.d2Id(comp.id);
+    const label = this.componentLabel(comp, symbols);
     if (comp.subcomponents.length > 0) {
       lines.push(
-        `${indent}${compId}: ${this.d2Label(`${comp.label} (${comp.nodeCount})`)} {`
+        `${indent}${compId}: ${this.d2Label(label)} {`
       );
       for (const sub of comp.subcomponents) {
         const subId = this.d2Id(sub.id);
@@ -95,7 +99,7 @@ export class NestedD2Renderer {
       lines.push(`${indent}}`);
     } else {
       lines.push(
-        `${indent}${compId}: ${this.d2Label(`${comp.label} (${comp.nodeCount})`)}`
+        `${indent}${compId}: ${this.d2Label(label)}`
       );
     }
   }
@@ -118,8 +122,9 @@ export class NestedD2Renderer {
     }
   }
 
-  private renderEdges(lines: string[], edges: ArchitectureEdge[]): void {
+  private renderEdges(lines: string[], edges: ArchitectureEdge[], flows: ArchitectureFlow[]): void {
     const seen = new Set<string>();
+    const flowLabels = this.buildFlowLabels(flows);
     for (const edge of edges) {
       const srcId = this.d2Id(edge.source);
       const tgtId = this.d2Id(edge.target);
@@ -128,9 +133,55 @@ export class NestedD2Renderer {
         continue;
       }
       seen.add(key);
-      const label = edge.label || edge.kind;
-      lines.push(`${srcId} -> ${tgtId}: ${this.d2Label(label)}`);
+      const flowLabel = flowLabels.get(`${edge.source}->${edge.target}`);
+      const label = flowLabel || edge.label || edge.kind;
+      this.renderEdge(lines, srcId, tgtId, label, Boolean(flowLabel || edge.highlighted));
     }
+
+    for (const flow of flows) {
+      for (let i = 0; i < flow.path.length - 1; i++) {
+        const srcId = this.d2Id(flow.path[i]!);
+        const tgtId = this.d2Id(flow.path[i + 1]!);
+        const key = `${srcId}->${tgtId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        this.renderEdge(lines, srcId, tgtId, this.flowLabel(flow), true);
+      }
+    }
+  }
+
+  private renderEdge(lines: string[], srcId: string, tgtId: string, label: string, highlighted: boolean): void {
+    if (!highlighted) {
+      lines.push(`${srcId} -> ${tgtId}: ${this.d2Label(label)}`);
+      return;
+    }
+    lines.push(`${srcId} -> ${tgtId}: ${this.d2Label(label)} {`);
+    lines.push('  style.stroke: "#d97706"');
+    lines.push('  style.stroke-width: 3');
+    lines.push('}');
+  }
+
+  private componentLabel(comp: ArchitectureComponent, symbols: ImportantSymbol[]): string {
+    const symbolNames = symbols
+      .filter(symbol => symbol.componentId === comp.id)
+      .slice(0, 4)
+      .map(symbol => symbol.name);
+    const suffix = symbolNames.length > 0 ? ` | ${symbolNames.join(', ')}` : '';
+    return `${comp.label} (${comp.nodeCount})${suffix}`;
+  }
+
+  private buildFlowLabels(flows: ArchitectureFlow[]): Map<string, string> {
+    const labels = new Map<string, string>();
+    for (const flow of flows) {
+      for (let i = 0; i < flow.path.length - 1; i++) {
+        labels.set(`${flow.path[i]}->${flow.path[i + 1]}`, this.flowLabel(flow));
+      }
+    }
+    return labels;
+  }
+
+  private flowLabel(flow: ArchitectureFlow): string {
+    return flow.kind.replace(/_/g, ' ');
   }
 
   private d2Id(raw: string): string {

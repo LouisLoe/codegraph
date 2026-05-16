@@ -139,6 +139,9 @@ export class GroupDetector {
     // Strategy 1: Directory naming (confidence = 1.0)
     this.applyDirectoryNamingStrategy(components, candidatesMap);
 
+    // Strategy 1b: Component/file naming (confidence = 0.85)
+    this.applyComponentNameStrategy(components, candidatesMap);
+
     // Strategy 2: Framework detection (confidence = 0.9)
     this.applyFrameworkStrategy(components, frameworks, candidatesMap);
 
@@ -183,6 +186,47 @@ export class GroupDetector {
         }
       }
     }
+  }
+
+  private applyComponentNameStrategy(
+    components: ComponentInfo[],
+    candidatesMap: Map<string, GroupCandidate[]>
+  ): void {
+    for (const comp of components) {
+      if (candidatesMap.get(comp.id)!.length > 0) continue;
+
+      const name = `${comp.id} ${comp.path}`.toLowerCase();
+      const candidate = this.inferComponentNameCandidate(name);
+      if (!candidate) continue;
+
+      candidatesMap.get(comp.id)!.push({
+        ...candidate,
+        confidence: 0.85,
+        source: 'component_naming',
+      });
+    }
+  }
+
+  private inferComponentNameCandidate(name: string): Omit<GroupCandidate, 'confidence' | 'source'> | undefined {
+    if (/d2|render|generator/.test(name)) {
+      return { kind: 'interface', labelHint: 'Rendering' };
+    }
+    if (/flow|sequence/.test(name)) {
+      return { kind: 'analysis', labelHint: 'Flow Analysis' };
+    }
+    if (/group/.test(name)) {
+      return { kind: 'analysis', labelHint: 'Capability Grouping' };
+    }
+    if (/symbol/.test(name)) {
+      return { kind: 'analysis', labelHint: 'Symbol Selection' };
+    }
+    if (/model|context|structure|builder/.test(name)) {
+      return { kind: 'domain', labelHint: 'Architecture Model' };
+    }
+    if (/detect|parser|type/.test(name)) {
+      return { kind: 'foundation', labelHint: 'Project Detection' };
+    }
+    return undefined;
   }
 
   // -------------------------------------------------------------------------

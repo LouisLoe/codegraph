@@ -174,7 +174,7 @@ export class ArchitectureModelBuilder {
     maxDepth: number,
     symbolsMode: 'none' | 'important' | 'all'
   ): ArchitectureModel {
-    const scopePath = scope;
+    const scopePath = this.resolveScopePath(scope);
     const scopeId = path.basename(scope);
 
     // Detect frameworks
@@ -244,7 +244,7 @@ export class ArchitectureModelBuilder {
       if (hasExternal) {
         // Mark related edges as highlighted
         for (const edge of edges) {
-          if (flow.path.includes(edge.source) || flow.path.includes(edge.target)) {
+          if (this.flowContainsEdge(flow.path, edge.source, edge.target)) {
             edge.highlighted = true;
           }
         }
@@ -432,19 +432,25 @@ export class ArchitectureModelBuilder {
   ): ExternalNode[] {
     const nodes: ExternalNode[] = [];
     const internalIds = new Set(internalComponents.map(c => c.id));
+    const scopeIsTestLike = this.isNoisePath(scopePath);
+    const addNode = (node: ExternalNode) => {
+      if (nodes.some(n => n.id === node.id)) return;
+      nodes.push(node);
+    };
 
     // Find external callers (files outside scope that depend on files inside scope)
     const allFiles = this.context.getAllFilePaths();
     for (const file of allFiles) {
       if (file === scopePath || file.startsWith(scopePath + '/')) continue; // Skip internal files
+      if (!scopeIsTestLike && this.isNoisePath(file)) continue;
       
       const deps = this.context.getFileDependencies(file);
       for (const dep of deps) {
         if (dep === scopePath || dep.startsWith(scopePath + '/')) {
           // This external file depends on something in scope
-          const callerDir = this.getTopLevelDir(file);
+          const callerDir = this.getExternalComponentPath(file);
           if (callerDir && !internalIds.has(callerDir)) {
-            nodes.push({
+            addNode({
               id: `caller_${this.sanitizeId(callerDir)}`,
               label: callerDir,
               kind: 'external_caller',
@@ -465,7 +471,8 @@ export class ArchitectureModelBuilder {
       for (const dep of deps) {
         // Check if dependency is outside scope and not in internal components
         if (!(dep === scopePath || dep.startsWith(scopePath + '/'))) {
-          const depDir = this.getTopLevelDir(dep);
+          if (!scopeIsTestLike && this.isNoisePath(dep)) continue;
+          const depDir = this.getExternalComponentPath(dep);
           if (depDir && !internalIds.has(depDir) && !addedDeps.has(depDir)) {
             addedDeps.add(depDir);
             // Check if it's a package dependency or another module
@@ -473,7 +480,7 @@ export class ArchitectureModelBuilder {
               p.dependencies.some(d => d.name === depDir || dep.startsWith(d.name))
             );
             
-            nodes.push({
+            addNode({
               id: `dep_${this.sanitizeId(depDir)}`,
               label: depDir,
               kind: isPackage ? 'external_dependency' : 'external_caller',
@@ -481,24 +488,6 @@ export class ArchitectureModelBuilder {
             });
           }
         }
-      }
-    }
-    
-    // Add package dependencies
-    for (const pkg of detection.packages) {
-      for (const dep of pkg.dependencies) {
-        if (dep.isInternal) continue;
-        if (addedDeps.has(dep.name)) continue;
-        
-        const isDb = this.isDatabasePackage(dep.name);
-        nodes.push({
-          id: `ext_${this.sanitizeId(dep.name)}`,
-          label: dep.name,
-          kind: isDb ? 'database' : 'external_dependency',
-          packageName: dep.name,
-          isDatabase: isDb,
-        });
-        addedDeps.add(dep.name);
       }
     }
     
@@ -659,8 +648,10 @@ export class ArchitectureModelBuilder {
       for (const dep of dependents) {
         const depPath = dep;
         if (!(depPath === scopePath || depPath.startsWith(scopePath + '/'))) {
+          if (!this.isNoisePath(scopePath) && this.isNoisePath(depPath)) continue;
           // External file depends on scope
-          const callerNode = externalNodes.find(e => e.kind === 'external_caller');
+          const callerPath = this.getExternalComponentPath(depPath);
+          const callerNode = externalNodes.find(e => e.kind === 'external_caller' && e.externalPath === callerPath);
           if (callerNode && sourceComp) {
             const keyStr = `${callerNode.id}->${sourceComp.id}`;
             if (!seen.has(keyStr)) {
@@ -705,6 +696,7 @@ export class ArchitectureModelBuilder {
   private inferFlowsFromEdges(edges: ArchitectureEdge[], maxFlows: number): ArchitectureFlow[] {
     const prioritized = [...edges]
       .filter(edge => edge.source !== edge.target)
+      .filter(edge => edge.kind !== 'depends_on' && edge.kind !== 'imports')
       .sort((a, b) => {
         const highlightedDiff = Number(Boolean(b.highlighted)) - Number(Boolean(a.highlighted));
         if (highlightedDiff !== 0) return highlightedDiff;
@@ -732,6 +724,15 @@ export class ArchitectureModelBuilder {
     }
 
     return flows;
+  }
+
+  private flowContainsEdge(pathIds: string[], source: string, target: string): boolean {
+    for (let i = 0; i < pathIds.length - 1; i++) {
+      if (pathIds[i] === source && pathIds[i + 1] === target) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private edgeKindToFlowKind(edgeKind: ArchitectureEdge['kind']): ArchitectureFlow['kind'] {
@@ -781,10 +782,68 @@ export class ArchitectureModelBuilder {
     return undefined;
   }
 
-  private getTopLevelDir(filePath: string): string | undefined {
-    const relPath = path.isAbsolute(filePath) ? path.relative(this.projectRoot, filePath) : filePath;
-    const parts = relPath.split(path.sep);
+  private resolveScopePath(scope: string): string {
+    const requested = this.normalizePath(scope);
+    const files = this.context.getAllFilePaths().map(f => this.normalizePath(f));
+    const existsInIndex = (candidate: string) => files.some(f => f === candidate || f.startsWith(candidate + '/'));
+
+    if (existsInIndex(requested)) {
+      return requested;
+    }
+
+    const prefixed = `src/${requested}`;
+    if (!requested.startsWith('src/') && existsInIndex(prefixed)) {
+      return prefixed;
+    }
+
+    const dirs = new Set<string>();
+    for (const file of files) {
+      const parts = file.split('/');
+      for (let i = 1; i < parts.length; i++) {
+        dirs.add(parts.slice(0, i).join('/'));
+      }
+      dirs.add(file);
+    }
+
+    const matches = [...dirs].filter(candidate => {
+      return path.posix.basename(candidate) === requested || candidate.endsWith('/' + requested);
+    }).filter(existsInIndex).sort();
+
+    if (matches.length === 1) {
+      return matches[0]!;
+    }
+
+    if (matches.length > 1) {
+      throw new Error(`Ambiguous architecture scope "${scope}". Use one of: ${matches.slice(0, 10).join(', ')}${matches.length > 10 ? ', ...' : ''}`);
+    }
+
+    throw new Error(`Architecture scope "${scope}" was not found in the CodeGraph index. Use a path relative to the project root, for example "src/architecture".`);
+  }
+
+  private getExternalComponentPath(filePath: string): string | undefined {
+    const relPath = this.normalizePath(filePath);
+    const parts = relPath.split('/').filter(Boolean);
+    if (parts.length === 0) return undefined;
+    if (parts[0] === 'src' && parts.length >= 2) {
+      return `${parts[0]}/${parts[1]}`;
+    }
     return parts[0];
+  }
+
+  private isNoisePath(filePath: string): boolean {
+    const normalized = this.normalizePath(filePath).toLowerCase();
+    const parts = normalized.split('/');
+    return parts.some(part => part === '__tests__' || part === 'test' || part === 'tests')
+      || normalized.includes('.test.')
+      || normalized.includes('.spec.')
+      || normalized.startsWith('dist/')
+      || normalized.startsWith('build/')
+      || normalized.startsWith('coverage/');
+  }
+
+  private normalizePath(inputPath: string): string {
+    const rel = path.isAbsolute(inputPath) ? path.relative(this.projectRoot, inputPath) : inputPath;
+    return rel.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\.\//, '').replace(/\/$/, '') || '.';
   }
 
   private isDatabasePackage(name: string): boolean {

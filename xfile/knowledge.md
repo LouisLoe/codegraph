@@ -40,6 +40,8 @@
 - **Flow 视图节点 ID 必须用可读名称**：原始 hash ID（如 `function_a9d65f8c...`）导致 D2 节点标签不可读，需 `idMap` 做原始ID→可读ID映射。
 - **每层节点数限制**：Flow 视图每层超过 4 个节点终端宽度就不够。
 - **Component view 切换逻辑**：root scope 或子目录 ≥3 时用目录级 view，否则用代码元素级 view（class/interface + exported function）。
+- **Architecture scope 必须先解析到索引路径**：用户常用模块名（如 `architecture`）不一定是项目根相对路径，必须先解析到 `.codegraph` 索引中的真实路径（如 `src/architecture`）；无匹配或多匹配时应明确报错，不能生成 0-node fallback 图。
+- **Architecture renderer 必须消费完整模型**：`ArchitectureModel` 中的 `groups`、`flows`、`symbols` 都是架构视图验收项。D2/ASCII renderer 不能只画 `components` 和 `edges`，否则 `--symbols`、核心控制/数据流和能力域分组会在图里失效。
 
 ## 依赖关系
 
