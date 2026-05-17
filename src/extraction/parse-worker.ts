@@ -1,8 +1,9 @@
 /**
  * Parse Worker
  *
- * Runs tree-sitter parsing in a separate thread so the main thread
- * stays unblocked and the UI animation renders smoothly.
+ * Runs tree-sitter parsing outside the long-running CodeGraph process.
+ * It supports both worker_threads (legacy/tests) and child_process.fork
+ * (production isolation boundary).
  */
 
 import { parentPort } from 'worker_threads';
@@ -55,10 +56,28 @@ import type { Language, ExtractionResult } from '../types';
 const PARSER_RESET_INTERVAL = 5000;
 const parseCounts = new Map<Language, number>();
 
-parentPort!.on('message', async (msg: { type: string; id?: number; filePath?: string; content?: string; languages?: Language[]; frameworkNames?: string[] }) => {
+type ParseWorkerMessage = { type: string; id?: number; filePath?: string; content?: string; languages?: Language[]; frameworkNames?: string[] };
+
+const sendMessage = (msg: unknown): void => {
+  if (parentPort) {
+    parentPort.postMessage(msg);
+  } else if (typeof process.send === 'function') {
+    process.send(msg);
+  }
+};
+
+const onMessage = (handler: (msg: ParseWorkerMessage) => void): void => {
+  if (parentPort) {
+    parentPort.on('message', handler);
+  } else {
+    process.on('message', (msg) => handler(msg as ParseWorkerMessage));
+  }
+};
+
+onMessage(async (msg) => {
   if (msg.type === 'load-grammars') {
     await loadGrammarsForLanguages(msg.languages!);
-    parentPort!.postMessage({ type: 'grammars-loaded' });
+    sendMessage({ type: 'grammars-loaded' });
   } else if (msg.type === 'parse') {
     const { id, filePath, content, frameworkNames } = msg;
     try {
@@ -72,7 +91,7 @@ parentPort!.on('message', async (msg: { type: string; id?: number; filePath?: st
         resetParser(language);
       }
 
-      parentPort!.postMessage({ type: 'parse-result', id, result });
+      sendMessage({ type: 'parse-result', id, result });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
 
@@ -83,7 +102,7 @@ parentPort!.on('message', async (msg: { type: string; id?: number; filePath?: st
         process.exit(1);
       }
 
-      parentPort!.postMessage({
+      sendMessage({
         type: 'parse-result',
         id,
         result: {
@@ -96,6 +115,6 @@ parentPort!.on('message', async (msg: { type: string; id?: number; filePath?: st
       });
     }
   } else if (msg.type === 'shutdown') {
-    parentPort!.postMessage({ type: 'shutdown-ack' });
+    sendMessage({ type: 'shutdown-ack' });
   }
 });

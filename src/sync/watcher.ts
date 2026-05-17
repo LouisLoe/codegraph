@@ -10,7 +10,7 @@
 
 import * as fs from 'fs';
 import { CodeGraphConfig } from '../types';
-import { shouldIncludeFile } from '../extraction';
+import { shouldIncludeFile } from '../extraction/orchestrator';
 import { logDebug, logWarn } from '../errors';
 import { normalizePath } from '../utils';
 

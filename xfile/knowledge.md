@@ -10,6 +10,8 @@
 
 - **按语言隔离 Worker**：每个语言使用独立 Worker 线程（`Map<Language, Worker>`），而非所有语言共享一个 Worker。原因：tree-sitter #5547 — `scratch_query_cursor` 泄漏 native 内存（每语言 300-900MB），`--max-old-space-size` 无法限制（不在 V8 managed heap），只有销毁 V8 isolate 才能回收。按语言隔离后：(1) 内存泄漏不跨语言叠加；(2) 可按语言设置不同回收间隔（Swift/ObjC/C++ 每 50 文件回收，Go/Python 每 200）；(3) 单语言崩溃不影响其他语言。
 
+- **父进程零 WASM 解析边界**：长期运行的 CodeGraph/MCP/CLI 查询进程禁止静态导入 `src/extraction/grammars.ts` 或 `src/extraction/tree-sitter.ts`。生产入口导入 `src/extraction/orchestrator.ts`；兼容 barrel `src/extraction/index.ts` 可以为测试/直接解析 API 静态导出 WASM parser。语言检测放在 `src/extraction/language-detection.ts`，索引解析通过 `child_process.fork(dist/extraction/parse-worker.js)` 执行。原因：V8 WASM `Fatal process out of memory: Zone` 是进程级崩溃，`worker_threads`、`resourceLimits`、`--max-old-space-size` 都不能保证保护父进程；child process 崩溃可恢复。
+
 - **Worker resourceLimits**：Worker 线程设置 `maxOldGenerationSizeMb: 1024`，对 JS heap 有效但对 native 内存泄漏无效（tree-sitter #5547 的泄漏在 V8 Zone/native 内存）。
 
 - **nodeIdMap 代替线性搜索**：`buildQualifiedName()` 和 `isInsideClassLikeNode()` 使用 `Map<string, Node>` 代替 `Array.find()`，复杂度从 O(n²) 降为 O(n)。

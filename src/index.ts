@@ -38,8 +38,7 @@ import {
   IndexResult,
   SyncResult,
   extractFromSource,
-  initGrammars,
-} from './extraction';
+} from './extraction/orchestrator';
 import {
   ReferenceResolver,
   createResolver,
@@ -74,8 +73,9 @@ export {
   findNearestCodeGraphRoot,
   CODEGRAPH_DIR,
 } from './directory';
-export { IndexProgress, IndexResult, SyncResult } from './extraction';
-export { detectLanguage, isLanguageSupported, isGrammarLoaded, getSupportedLanguages, initGrammars, loadGrammarsForLanguages, loadAllGrammars } from './extraction';
+export { IndexProgress, IndexResult, SyncResult } from './extraction/orchestrator';
+export { detectLanguage, isLanguageSupported, getSupportedLanguages } from './extraction/language-detection';
+export { isGrammarLoaded, initGrammars, loadGrammarsForLanguages, loadAllGrammars } from './extraction/orchestrator';
 export { ResolutionResult } from './resolution';
 export {
   CodeGraphError,
@@ -206,7 +206,6 @@ export class CodeGraph {
    * @returns A new CodeGraph instance
    */
   static async init(projectRoot: string, options: InitOptions = {}): Promise<CodeGraph> {
-    await initGrammars();
     const resolvedRoot = path.resolve(projectRoot);
 
     // Check if already initialized
@@ -276,7 +275,6 @@ export class CodeGraph {
    * @returns A CodeGraph instance
    */
   static async open(projectRoot: string, options: OpenOptions = {}): Promise<CodeGraph> {
-    await initGrammars();
     const resolvedRoot = path.resolve(projectRoot);
 
     // Check if initialized
