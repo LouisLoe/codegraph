@@ -85,6 +85,26 @@ pub fn run(writer: anytype) !void {
     expect(result.unresolvedReferences.some((r) => r.referenceKind === 'references_unresolved' && r.referenceName === 'writer.flush')).toBe(true);
   });
 
+  it('should model Zig builtins as builtin_call edges', () => {
+    const code = `
+pub fn describe(value: anytype) []const u8 {
+    return @tagName(value);
+}
+`;
+    const result = extractFromSource('src/tags.zig', code);
+
+    const describe = result.nodes.find((n) => n.kind === 'function' && n.name === 'describe');
+    const builtin = result.nodes.find((n) => n.kind === 'external_module' && n.name === 'zig_builtin');
+    const edge = result.edges.find((e) => e.source === describe?.id && e.target === builtin?.id && e.kind === 'builtin_call');
+
+    expect(edge).toBeDefined();
+    expect(edge?.metadata).toMatchObject({
+      name: '@tagName',
+      root: 'zig_builtin',
+      member_path: 'tagName',
+    });
+  });
+
   it('should let Zig parameters and locals shadow global symbols', () => {
     const code = `
 const std = @import("std");

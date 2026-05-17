@@ -156,6 +156,11 @@ export const tools: ToolDefinition[] = [
           description: 'Maximum number of callers to return (default: 20)',
           default: 20,
         },
+        includeRefs: {
+          type: 'boolean',
+          description: 'Include non-call references/imports in addition to true calls (default: false)',
+          default: false,
+        },
         projectPath: projectPathProperty,
       },
       required: ['symbol'],
@@ -175,6 +180,11 @@ export const tools: ToolDefinition[] = [
           type: 'number',
           description: 'Maximum number of callees to return (default: 20)',
           default: 20,
+        },
+        includeRefs: {
+          type: 'boolean',
+          description: 'Include non-call references/imports in addition to true calls (default: false)',
+          default: false,
         },
         projectPath: projectPathProperty,
       },
@@ -643,6 +653,7 @@ export class ToolHandler {
 
     const cg = this.getCodeGraph(args.projectPath as string | undefined);
     const limit = clamp((args.limit as number) || 20, 1, 100);
+    const includeRefs = args.includeRefs === true;
 
     const allMatches = this.findAllSymbols(cg, symbol);
     if (allMatches.nodes.length === 0) {
@@ -651,12 +662,12 @@ export class ToolHandler {
 
     // Aggregate callers across all matching symbols
     const seen = new Set<string>();
-    const allCallers: Node[] = [];
+    const allCallers: Array<{ node: Node; edge: Edge }> = [];
     for (const node of allMatches.nodes) {
-      for (const c of cg.getCallers(node.id)) {
+      for (const c of cg.getCallers(node.id, 1, includeRefs)) {
         if (!seen.has(c.node.id)) {
           seen.add(c.node.id);
-          allCallers.push(c.node);
+          allCallers.push(c);
         }
       }
     }
@@ -665,7 +676,7 @@ export class ToolHandler {
       return this.textResult(`No callers found for "${symbol}"${allMatches.note}`);
     }
 
-    const formatted = this.formatNodeList(allCallers.slice(0, limit), `Callers of ${symbol}`) + allMatches.note;
+    const formatted = this.formatEdgeNodeList(allCallers.slice(0, limit), `Callers of ${symbol}`) + allMatches.note;
     return this.textResult(this.truncateOutput(formatted));
   }
 
@@ -678,6 +689,7 @@ export class ToolHandler {
 
     const cg = this.getCodeGraph(args.projectPath as string | undefined);
     const limit = clamp((args.limit as number) || 20, 1, 100);
+    const includeRefs = args.includeRefs === true;
 
     const allMatches = this.findAllSymbols(cg, symbol);
     if (allMatches.nodes.length === 0) {
@@ -686,12 +698,12 @@ export class ToolHandler {
 
     // Aggregate callees across all matching symbols
     const seen = new Set<string>();
-    const allCallees: Node[] = [];
+    const allCallees: Array<{ node: Node; edge: Edge }> = [];
     for (const node of allMatches.nodes) {
-      for (const c of cg.getCallees(node.id)) {
+      for (const c of cg.getCallees(node.id, 1, includeRefs)) {
         if (!seen.has(c.node.id)) {
           seen.add(c.node.id);
-          allCallees.push(c.node);
+          allCallees.push(c);
         }
       }
     }
@@ -700,7 +712,7 @@ export class ToolHandler {
       return this.textResult(`No callees found for "${symbol}"${allMatches.note}`);
     }
 
-    const formatted = this.formatNodeList(allCallees.slice(0, limit), `Callees of ${symbol}`) + allMatches.note;
+    const formatted = this.formatEdgeNodeList(allCallees.slice(0, limit), `Callees of ${symbol}`) + allMatches.note;
     return this.textResult(this.truncateOutput(formatted));
   }
 
@@ -1394,26 +1406,50 @@ export class ToolHandler {
    * named "request" inside a class named "Session").
    */
   private matchesSymbol(node: Node, symbol: string): boolean {
+    if (node.id === symbol) return true;
     // Simple name match
     if (node.name === symbol) return true;
+    if (node.qualifiedName === symbol) return true;
     // File basename match (e.g., "product-card" matches "product-card.liquid")
     if (node.kind === 'file' && node.name.replace(/\.[^.]+$/, '') === symbol) return true;
 
+    if (symbol.includes('::')) {
+      const [filePart, symbolPart] = this.splitFileQualifiedSymbol(symbol);
+      if (filePart && symbolPart) {
+        const fileMatches = node.filePath === filePart || node.filePath.endsWith(`/${filePart}`);
+        const symbolMatches = node.name === symbolPart || node.qualifiedName === symbolPart || node.qualifiedName.endsWith(`::${symbolPart}`);
+        if (fileMatches && symbolMatches) return true;
+      }
+    }
+
     // Qualified name match: "Parent.child" → look for "::Parent::child" in qualified_name
-    if (symbol.includes('.')) {
+    if (symbol.includes('.') && !symbol.includes('/')) {
       const parts = symbol.split('.');
       const qualifiedSuffix = parts.join('::');
-      if (node.qualifiedName.includes(qualifiedSuffix)) return true;
+      if (node.qualifiedName === qualifiedSuffix || node.qualifiedName.endsWith(`::${qualifiedSuffix}`)) return true;
     }
 
     return false;
   }
 
+  private searchTermForSymbol(symbol: string): string {
+    const [, symbolPart] = this.splitFileQualifiedSymbol(symbol);
+    if (symbolPart) return symbolPart.split('.').pop() ?? symbolPart;
+    if (symbol.includes('.') && !symbol.includes('/')) return symbol.split('.').pop() ?? symbol;
+    return symbol;
+  }
+
+  private splitFileQualifiedSymbol(symbol: string): [string | undefined, string | undefined] {
+    const idx = symbol.lastIndexOf('::');
+    if (idx <= 0) return [undefined, undefined];
+    return [symbol.slice(0, idx), symbol.slice(idx + 2)];
+  }
+
   private findSymbol(cg: CodeGraph, symbol: string): { node: Node; note: string } | null {
     // Use higher limit for qualified lookups (e.g., "Session.request") since the
     // target may rank lower in FTS when there are many partial matches
-    const limit = symbol.includes('.') ? 50 : 10;
-    const results = cg.searchNodes(symbol, { limit });
+    const limit = symbol.includes('.') || symbol.includes('::') ? 50 : 10;
+    const results = cg.searchNodes(this.searchTermForSymbol(symbol), { limit });
 
     if (results.length === 0 || !results[0]) {
       return null;
@@ -1444,7 +1480,7 @@ export class ToolHandler {
    * results across all matching symbols (e.g., multiple classes with an `execute` method).
    */
   private findAllSymbols(cg: CodeGraph, symbol: string): { nodes: Node[]; note: string } {
-    const results = cg.searchNodes(symbol, { limit: 50 });
+    const results = cg.searchNodes(this.searchTermForSymbol(symbol), { limit: 50 });
 
     if (results.length === 0) {
       return { nodes: [], note: '' };
@@ -1486,8 +1522,10 @@ export class ToolHandler {
       const { node } = result;
       const location = node.startLine ? `:${node.startLine}` : '';
       // Compact format: one line per result with key info
-      lines.push(`### ${node.name} (${node.kind})`);
+      lines.push(`### ${this.formatQualifiedNodeName(node)} (${node.kind})`);
       lines.push(`${node.filePath}${location}`);
+      lines.push(`id: \`${node.id}\``);
+      if (node.qualifiedName) lines.push(`qualified: \`${node.qualifiedName}\``);
       if (node.signature) lines.push(`\`${node.signature}\``);
       lines.push('');
     }
@@ -1495,16 +1533,25 @@ export class ToolHandler {
     return lines.join('\n');
   }
 
-  private formatNodeList(nodes: Node[], title: string): string {
-    const lines: string[] = [`## ${title} (${nodes.length} found)`, ''];
+  private formatEdgeNodeList(items: Array<{ node: Node; edge: Edge }>, title: string): string {
+    const lines: string[] = [`## ${title} (${items.length} found)`, ''];
 
-    for (const node of nodes) {
+    for (const { node, edge } of items) {
       const location = node.startLine ? `:${node.startLine}` : '';
-      // Compact: just name, kind, location
-      lines.push(`- ${node.name} (${node.kind}) - ${node.filePath}${location}`);
+      lines.push(`- ${this.formatQualifiedNodeName(node)} (${node.kind}, ${edge.kind}) - ${node.filePath}${location} - id: ${node.id}`);
     }
 
     return lines.join('\n');
+  }
+
+  private formatQualifiedNodeName(node: Node): string {
+    if (node.kind === 'file') return node.filePath;
+    if (node.kind === 'method' && node.qualifiedName.includes('::')) {
+      const parts = node.qualifiedName.split('::').filter(Boolean);
+      if (parts.length >= 2) return parts.slice(-2).join('.');
+    }
+    if (node.qualifiedName && node.qualifiedName !== node.name) return node.qualifiedName;
+    return `${node.filePath}::${node.name}`;
   }
 
   private formatImpact(symbol: string, impact: Subgraph): string {

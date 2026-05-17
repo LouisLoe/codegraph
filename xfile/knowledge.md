@@ -42,6 +42,8 @@
 
 - **Node 24 + web-tree-sitter OOM**：Node 24.9.0 + web-tree-sitter 0.25.10 在多语言索引时 V8 Zone OOM 崩溃。根因是 tree-sitter #5547（`scratch_query_cursor` native 内存泄漏），V8 13.6 的 CppHeap 所有权变更和 Sandbox 1TB 虚拟地址空间预留可能加剧。JSDoc 注释中不能写 `*/`（会被当作注释结束符）。
 
+- **Node 24 + Vitest 全量套件 OOM**：`npm test` 和 `npx vitest run --pool=forks --poolOptions.forks.singleFork=true` 在 Node 24.9.0 下仍可能于 WASM background compilation 触发 `Fatal process out of memory: Zone` / `Worker exited unexpectedly`，不是 `--max-old-space-size` 可解决的 JS heap 问题。Zig/解析相关改动优先用 focused test + `npm run build` 验证；全量稳定性需切到 Node 22/20 或等待 web-tree-sitter/V8 修复。
+
 ## D2 ASCII 渲染经验
 
 - **嵌套容器 + 跨容器边 = 重复节点**：D2 无法将跨容器的边连接到容器内部的节点，会在容器外创建同名重复节点并连接到重复节点。这是 ASCII 输出难看的根因。

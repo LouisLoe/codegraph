@@ -12,3 +12,10 @@
 - [x] Restore import_alias.member call resolution for Zig namespace imports.
 - [x] Preserve full external call/reference path metadata.
 - [x] Add unresolved receiver/path tests and validate focused suite.
+
+## 2026-05-16 Semantic graph pass
+
+- [x] Separate default callers/callees from reference noise with an includeRefs option.
+- [x] Improve exact symbol matching for file::symbol and Struct.method queries.
+- [x] Model Zig builtin calls and affected test references.
+- [x] Add focused regression tests and run validation.

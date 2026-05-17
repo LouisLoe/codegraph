@@ -792,8 +792,8 @@ export class CodeGraph {
    * @param maxDepth - Maximum depth to traverse (default: 1)
    * @returns Array of nodes that call this function
    */
-  getCallers(nodeId: string, maxDepth: number = 1): Array<{ node: Node; edge: Edge }> {
-    return this.traverser.getCallers(nodeId, maxDepth);
+  getCallers(nodeId: string, maxDepth: number = 1, includeRefs: boolean = false): Array<{ node: Node; edge: Edge }> {
+    return this.traverser.getCallers(nodeId, maxDepth, includeRefs);
   }
 
   /**
@@ -803,8 +803,8 @@ export class CodeGraph {
    * @param maxDepth - Maximum depth to traverse (default: 1)
    * @returns Array of nodes called by this function
    */
-  getCallees(nodeId: string, maxDepth: number = 1): Array<{ node: Node; edge: Edge }> {
-    return this.traverser.getCallees(nodeId, maxDepth);
+  getCallees(nodeId: string, maxDepth: number = 1, includeRefs: boolean = false): Array<{ node: Node; edge: Edge }> {
+    return this.traverser.getCallees(nodeId, maxDepth, includeRefs);
   }
 
   /**

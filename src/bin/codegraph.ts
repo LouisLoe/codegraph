@@ -191,6 +191,15 @@ function formatDuration(ms: number): string {
   return `${minutes}m ${remainingSeconds.toFixed(0)}s`;
 }
 
+function formatCliNodeName(node: { kind: string; name: string; qualifiedName: string; filePath: string }): string {
+  if (node.kind === 'method' && node.qualifiedName.includes('::')) {
+    const parts = node.qualifiedName.split('::').filter(Boolean);
+    if (parts.length >= 2) return parts.slice(-2).join('.');
+  }
+  if (node.qualifiedName && node.qualifiedName !== node.name) return node.qualifiedName;
+  return `${node.filePath}::${node.name}`;
+}
+
 // Shimmer progress renderer (runs in a worker thread for smooth animation)
 // Imported at top of file from '../ui/shimmer-progress'
 
@@ -1506,8 +1515,9 @@ program
   .option('-p, --path <path>', 'Project path')
   .option('-d, --depth <number>', 'Max traversal depth', '1')
   .option('-l, --limit <number>', 'Maximum results', '20')
+  .option('--include-refs', 'Include non-call references/imports in addition to true calls')
   .option('-j, --json', 'Output as JSON')
-  .action(async (symbol: string, options: { path?: string; depth?: string; limit?: string; json?: boolean }) => {
+  .action(async (symbol: string, options: { path?: string; depth?: string; limit?: string; includeRefs?: boolean; json?: boolean }) => {
     const projectPath = resolveProjectPath(options.path);
 
     try {
@@ -1529,13 +1539,13 @@ program
       const depth = parseInt(options.depth || '1', 10);
       const limit = parseInt(options.limit || '20', 10);
       const seen = new Set<string>();
-      const callers: Array<{ name: string; kind: string; filePath: string; startLine: number }> = [];
+      const callers: Array<{ name: string; qualifiedName: string; id: string; kind: string; edgeKind: string; filePath: string; startLine: number }> = [];
 
       for (const node of allMatches.nodes) {
-        for (const c of cg.getCallers(node.id, depth)) {
+        for (const c of cg.getCallers(node.id, depth, options.includeRefs === true)) {
           if (!seen.has(c.node.id)) {
             seen.add(c.node.id);
-            callers.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine });
+            callers.push({ name: c.node.name, qualifiedName: c.node.qualifiedName, id: c.node.id, kind: c.node.kind, edgeKind: c.edge.kind, filePath: c.node.filePath, startLine: c.node.startLine });
           }
         }
       }
@@ -1548,7 +1558,7 @@ program
         } else {
           console.log(chalk.bold(`\nCallers of ${symbol} (${callers.length}):\n`));
           for (const c of callers.slice(0, limit)) {
-            console.log(chalk.cyan(c.kind.padEnd(12)) + chalk.white(c.name) + ' ' + chalk.dim(`${c.filePath}:${c.startLine}`));
+            console.log(chalk.cyan(c.kind.padEnd(12)) + chalk.white(formatCliNodeName(c)) + chalk.dim(` [${c.edgeKind}] ${c.filePath}:${c.startLine} ${c.id}`));
           }
         }
         if (allMatches.note) console.log(allMatches.note);
@@ -1570,8 +1580,9 @@ program
   .option('-p, --path <path>', 'Project path')
   .option('-d, --depth <number>', 'Max traversal depth', '1')
   .option('-l, --limit <number>', 'Maximum results', '20')
+  .option('--include-refs', 'Include non-call references/imports in addition to true calls')
   .option('-j, --json', 'Output as JSON')
-  .action(async (symbol: string, options: { path?: string; depth?: string; limit?: string; json?: boolean }) => {
+  .action(async (symbol: string, options: { path?: string; depth?: string; limit?: string; includeRefs?: boolean; json?: boolean }) => {
     const projectPath = resolveProjectPath(options.path);
 
     try {
@@ -1593,13 +1604,13 @@ program
       const depth = parseInt(options.depth || '1', 10);
       const limit = parseInt(options.limit || '20', 10);
       const seen = new Set<string>();
-      const callees: Array<{ name: string; kind: string; filePath: string; startLine: number }> = [];
+      const callees: Array<{ name: string; qualifiedName: string; id: string; kind: string; edgeKind: string; filePath: string; startLine: number }> = [];
 
       for (const node of allMatches.nodes) {
-        for (const c of cg.getCallees(node.id, depth)) {
+        for (const c of cg.getCallees(node.id, depth, options.includeRefs === true)) {
           if (!seen.has(c.node.id)) {
             seen.add(c.node.id);
-            callees.push({ name: c.node.name, kind: c.node.kind, filePath: c.node.filePath, startLine: c.node.startLine });
+            callees.push({ name: c.node.name, qualifiedName: c.node.qualifiedName, id: c.node.id, kind: c.node.kind, edgeKind: c.edge.kind, filePath: c.node.filePath, startLine: c.node.startLine });
           }
         }
       }
@@ -1612,7 +1623,7 @@ program
         } else {
           console.log(chalk.bold(`\nCallees of ${symbol} (${callees.length}):\n`));
           for (const c of callees.slice(0, limit)) {
-            console.log(chalk.cyan(c.kind.padEnd(12)) + chalk.white(c.name) + ' ' + chalk.dim(`${c.filePath}:${c.startLine}`));
+            console.log(chalk.cyan(c.kind.padEnd(12)) + chalk.white(formatCliNodeName(c)) + chalk.dim(` [${c.edgeKind}] ${c.filePath}:${c.startLine} ${c.id}`));
           }
         }
         if (allMatches.note) console.log(allMatches.note);

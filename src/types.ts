@@ -63,6 +63,7 @@ export type EdgeKind =
   | 'calls_unresolved'// Deliberately unresolved call; receiver/type confidence is too low
   | 'references_unresolved'// Deliberately unresolved reference; scope/type confidence is too low
   | 'external_call'   // Call into an external module/library
+  | 'builtin_call'    // Call to a language builtin (e.g. Zig @intCast)
   | 'external_reference'// Reference into an external module/library
   | 'type_of'         // Variable/parameter has type
   | 'returns'         // Function returns type

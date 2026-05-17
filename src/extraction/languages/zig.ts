@@ -268,6 +268,24 @@ export const zigExtractor: LanguageExtractor = {
       });
     };
 
+    const addBuiltinCallEdge = (builtinName: string, posNode: SyntaxNode) => {
+      if (!fromNodeId) return;
+      const external = ctx.createNode('external_module', 'zig_builtin', posNode);
+      if (!external) return;
+      ctx.addEdge({
+        source: fromNodeId,
+        target: external.id,
+        kind: 'builtin_call',
+        line: posNode.startPosition.row + 1,
+        column: posNode.startPosition.column,
+        metadata: {
+          name: builtinName,
+          root: 'zig_builtin',
+          member_path: builtinName.replace(/^@/, ''),
+        },
+      });
+    };
+
     if (node.type === 'test_declaration') {
       const nameNode = node.namedChildren.find(c => c.type === 'string' || c.type === 'string_literal');
       const name = nameNode ? stringContent(nameNode, source) ?? '<anonymous test>' : '<anonymous test>';
@@ -338,6 +356,8 @@ export const zigExtractor: LanguageExtractor = {
             });
           }
         }
+      } else if (builtinName && builtinName !== '@cInclude') {
+        addBuiltinCallEdge(builtinName, node);
       }
     }
 

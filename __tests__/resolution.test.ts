@@ -16,6 +16,7 @@ import { resolveImportPath, extractImportMappings, resolveViaImport } from '../s
 import { detectFrameworks, getAllFrameworkResolvers } from '../src/resolution/frameworks';
 import { QueryBuilder } from '../src/db/queries';
 import { DatabaseConnection } from '../src/db';
+import { matchesSymbol } from '../src/search/symbol-resolver';
 
 describe('Resolution Module', () => {
   let tempDir: string;
@@ -266,6 +267,28 @@ describe('Resolution Module', () => {
 
       expect(result).not.toBeNull();
       expect(result?.targetNodeId).toBe('method:user.ts:User.save:15');
+    });
+  });
+
+  describe('Symbol Resolver', () => {
+    it('matches stable ids, file-qualified names, and Struct.method queries', () => {
+      const node: Node = {
+        id: 'method_src/storage/sqlite_store.zig_SqliteGraphStore_init_12',
+        kind: 'method',
+        name: 'init',
+        qualifiedName: 'SqliteGraphStore::init',
+        filePath: 'src/storage/sqlite_store.zig',
+        language: 'zig',
+        startLine: 12,
+        endLine: 14,
+        startColumn: 4,
+        endColumn: 5,
+        updatedAt: Date.now(),
+      };
+
+      expect(matchesSymbol(node, node.id)).toBe(true);
+      expect(matchesSymbol(node, 'storage/sqlite_store.zig::init')).toBe(true);
+      expect(matchesSymbol(node, 'SqliteGraphStore.init')).toBe(true);
     });
   });
 
@@ -913,6 +936,42 @@ pub fn main() !void {
       expect(init).toBeDefined();
       const initCallers = cg.getCallers(init!.id);
       expect(initCallers.some((c) => c.node.name === 'main' && c.node.filePath === 'src/main.zig')).toBe(true);
+    });
+
+    it('keeps references out of Zig callees by default and includes them on request', async () => {
+      const srcDir = path.join(tempDir, 'src');
+      fs.mkdirSync(srcDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(srcDir, 'main.zig'),
+        `pub const Helper = struct {};
+
+pub fn work() void {}
+
+test "uses helper" {
+    const value: Helper = .{};
+    work();
+    _ = value;
+}
+`
+      );
+
+      cg = await CodeGraph.init(tempDir, { index: true });
+      cg.resolveReferences();
+
+      const testBlock = cg.getNodesByKind('test_block').find((n) => n.name === 'uses helper');
+      const helper = cg.getNodesByKind('struct').find((n) => n.name === 'Helper');
+      const work = cg.getNodesByKind('function').find((n) => n.name === 'work');
+
+      expect(testBlock).toBeDefined();
+      expect(helper).toBeDefined();
+      expect(work).toBeDefined();
+
+      const defaultCallees = cg.getCallees(testBlock!.id);
+      expect(defaultCallees.some((c) => c.node.id === work!.id && c.edge.kind === 'calls')).toBe(true);
+      expect(defaultCallees.some((c) => c.node.id === helper!.id)).toBe(false);
+
+      const calleesWithRefs = cg.getCallees(testBlock!.id, 1, true);
+      expect(calleesWithRefs.some((c) => c.node.id === helper!.id && c.edge.kind === 'references')).toBe(true);
     });
   });
 

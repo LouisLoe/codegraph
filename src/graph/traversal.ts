@@ -19,6 +19,15 @@ const DEFAULT_OPTIONS: Required<TraversalOptions> = {
   includeStart: true,
 };
 
+const CALL_EDGE_KINDS: EdgeKind[] = ['calls', 'external_call', 'builtin_call'];
+const CALL_AND_REFERENCE_EDGE_KINDS: EdgeKind[] = [
+  ...CALL_EDGE_KINDS,
+  'references',
+  'imports',
+  'external_reference',
+  'instantiates',
+];
+
 /**
  * Result of a single traversal step
  */
@@ -233,11 +242,11 @@ export class GraphTraverser {
    * @param maxDepth - Maximum depth to traverse (default: 1)
    * @returns Array of nodes that call this function
    */
-  getCallers(nodeId: string, maxDepth: number = 1): Array<{ node: Node; edge: Edge }> {
+  getCallers(nodeId: string, maxDepth: number = 1, includeRefs: boolean = false): Array<{ node: Node; edge: Edge }> {
     const result: Array<{ node: Node; edge: Edge }> = [];
     const visited = new Set<string>();
 
-    this.getCallersRecursive(nodeId, maxDepth, 0, result, visited);
+    this.getCallersRecursive(nodeId, maxDepth, 0, result, visited, includeRefs);
 
     return result;
   }
@@ -247,20 +256,24 @@ export class GraphTraverser {
     maxDepth: number,
     currentDepth: number,
     result: Array<{ node: Node; edge: Edge }>,
-    visited: Set<string>
+    visited: Set<string>,
+    includeRefs: boolean
   ): void {
     if (currentDepth >= maxDepth || visited.has(nodeId)) {
       return;
     }
     visited.add(nodeId);
 
-    const incomingEdges = this.queries.getIncomingEdges(nodeId, ['calls', 'references', 'imports']);
+    const incomingEdges = this.queries.getIncomingEdges(
+      nodeId,
+      includeRefs ? CALL_AND_REFERENCE_EDGE_KINDS : CALL_EDGE_KINDS
+    );
 
     for (const edge of incomingEdges) {
       const callerNode = this.queries.getNodeById(edge.source);
       if (callerNode && !visited.has(callerNode.id)) {
         result.push({ node: callerNode, edge });
-        this.getCallersRecursive(callerNode.id, maxDepth, currentDepth + 1, result, visited);
+        this.getCallersRecursive(callerNode.id, maxDepth, currentDepth + 1, result, visited, includeRefs);
       }
     }
   }
@@ -272,11 +285,11 @@ export class GraphTraverser {
    * @param maxDepth - Maximum depth to traverse (default: 1)
    * @returns Array of nodes called by this function
    */
-  getCallees(nodeId: string, maxDepth: number = 1): Array<{ node: Node; edge: Edge }> {
+  getCallees(nodeId: string, maxDepth: number = 1, includeRefs: boolean = false): Array<{ node: Node; edge: Edge }> {
     const result: Array<{ node: Node; edge: Edge }> = [];
     const visited = new Set<string>();
 
-    this.getCalleesRecursive(nodeId, maxDepth, 0, result, visited);
+    this.getCalleesRecursive(nodeId, maxDepth, 0, result, visited, includeRefs);
 
     return result;
   }
@@ -286,20 +299,24 @@ export class GraphTraverser {
     maxDepth: number,
     currentDepth: number,
     result: Array<{ node: Node; edge: Edge }>,
-    visited: Set<string>
+    visited: Set<string>,
+    includeRefs: boolean
   ): void {
     if (currentDepth >= maxDepth || visited.has(nodeId)) {
       return;
     }
     visited.add(nodeId);
 
-    const outgoingEdges = this.queries.getOutgoingEdges(nodeId, ['calls', 'references', 'imports']);
+    const outgoingEdges = this.queries.getOutgoingEdges(
+      nodeId,
+      includeRefs ? CALL_AND_REFERENCE_EDGE_KINDS : CALL_EDGE_KINDS
+    );
 
     for (const edge of outgoingEdges) {
       const calleeNode = this.queries.getNodeById(edge.target);
       if (calleeNode && !visited.has(calleeNode.id)) {
         result.push({ node: calleeNode, edge });
-        this.getCalleesRecursive(calleeNode.id, maxDepth, currentDepth + 1, result, visited);
+        this.getCalleesRecursive(calleeNode.id, maxDepth, currentDepth + 1, result, visited, includeRefs);
       }
     }
   }
