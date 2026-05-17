@@ -83,6 +83,7 @@ pub fn run(writer: anytype) !void {
     });
     expect(result.unresolvedReferences.some((r) => r.referenceKind === 'calls_unresolved' && r.referenceName === 'writer.flush')).toBe(true);
     expect(result.unresolvedReferences.some((r) => r.referenceKind === 'references_unresolved' && r.referenceName === 'writer.flush')).toBe(true);
+    expect(result.edges.some((e) => e.source === run?.id && e.kind === 'member_call' && e.metadata?.name === 'writer.flush')).toBe(true);
   });
 
   it('should model Zig builtins as builtin_call edges', () => {
@@ -144,5 +145,84 @@ pub fn main() !void {
     const storeCall = result.unresolvedReferences.find((r) => r.referenceKind === 'calls' && r.referenceName === 'store.findNeurons');
     expect(storeCall?.candidates).toContain('SqliteGraphStore.findNeurons');
     expect(storeCall?.candidates).toContain('SqliteGraphStore::findNeurons');
+  });
+
+  it('should model Zig capture variables as local symbols', () => {
+    const code = `
+pub fn parse(confirm_val: Value, maybe: ?Value) void {
+    for (confirm_val.array.items, 0..) |item, i| {
+        if (maybe) |value| {
+            _ = item;
+            _ = i;
+            _ = value;
+        }
+    }
+    while (next()) |entry| { _ = entry; }
+    read() catch |err| { _ = err; };
+}
+`;
+    const result = extractFromSource('src/captures.zig', code);
+
+    for (const name of ['item', 'i', 'value', 'entry', 'err']) {
+      expect(result.nodes.some((n) => n.kind === 'local_variable' && n.name === name && n.signature === 'capture')).toBe(true);
+    }
+  });
+
+  it('should model local Zig structs and their methods', () => {
+    const code = `
+pub fn activate() void {
+    const QueueItem = struct { id: u64 };
+    const S = struct {
+        fn lessThan(_: void, a: S, b: S) bool { return a.id < b.id; }
+    };
+    _ = QueueItem;
+    _ = S;
+}
+`;
+    const result = extractFromSource('src/neuron/activation.zig', code);
+
+    const activate = result.nodes.find((n) => n.kind === 'function' && n.name === 'activate');
+    const queueItem = result.nodes.find((n) => n.kind === 'struct' && n.name === 'QueueItem');
+    const s = result.nodes.find((n) => n.kind === 'struct' && n.name === 'S');
+    const lessThan = result.nodes.find((n) => n.kind === 'method' && n.name === 'lessThan');
+
+    expect(result.edges.some((e) => e.source === activate?.id && e.target === queueItem?.id && e.kind === 'contains')).toBe(true);
+    expect(result.edges.some((e) => e.source === activate?.id && e.target === s?.id && e.kind === 'contains')).toBe(true);
+    expect(result.edges.some((e) => e.source === s?.id && e.target === lessThan?.id && e.kind === 'contains')).toBe(true);
+    expect(queueItem?.qualifiedName).toBe('src/neuron/activation.zig::activate::QueueItem');
+    expect(lessThan?.qualifiedName).toBe('src/neuron/activation.zig::S::lessThan');
+  });
+
+  it('should keep inline Zig @import member references resolvable', () => {
+    const code = `
+pub fn main() void {
+    @import("cli.zig").run();
+    const value = @import("types.zig").Thing{};
+    _ = value;
+}
+`;
+    const result = extractFromSource('src/main.zig', code);
+
+    expect(result.unresolvedReferences.some((r) => r.referenceKind === 'calls' && r.referenceName === '@import("cli.zig").run')).toBe(true);
+    expect(result.unresolvedReferences.some((r) => r.referenceKind === 'references' && r.referenceName === '@import("types.zig").Thing')).toBe(true);
+  });
+
+  it('should distinguish Zig import aliases, type aliases, namespace aliases, and constants', () => {
+    const code = `
+const std = @import("std");
+const findings = @import("findings.zig");
+const RuleTemplate = @import("rule_templates.zig").RuleTemplate;
+const AnalyzerFinding = findings.AnalyzerFinding;
+const mem = std.mem;
+const LIMIT: u32 = 42;
+`;
+    const result = extractFromSource('src/analyzers/analyzer.zig', code);
+
+    expect(result.nodes.some((n) => n.kind === 'import_alias' && n.name === 'std')).toBe(true);
+    expect(result.nodes.some((n) => n.kind === 'import_alias' && n.name === 'findings')).toBe(true);
+    expect(result.nodes.some((n) => n.kind === 'type_alias' && n.name === 'RuleTemplate')).toBe(true);
+    expect(result.nodes.some((n) => n.kind === 'type_alias' && n.name === 'AnalyzerFinding')).toBe(true);
+    expect(result.nodes.some((n) => n.kind === 'namespace_alias' && n.name === 'mem')).toBe(true);
+    expect(result.nodes.some((n) => n.kind === 'constant' && n.name === 'LIMIT')).toBe(true);
   });
 });

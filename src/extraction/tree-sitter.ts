@@ -472,6 +472,9 @@ export class TreeSitterExtractor {
    */
   private buildQualifiedName(name: string): string {
     const parts: string[] = [];
+    if (this.language === 'zig') {
+      parts.push(this.filePath);
+    }
     for (const nodeId of this.nodeStack) {
       const node = this.nodeIdMap.get(nodeId);
       if (node && node.kind !== 'file') {
@@ -772,7 +775,9 @@ export class TreeSitterExtractor {
       isStatic,
     };
     if (receiverType) {
-      extraProps.qualifiedName = `${receiverType}::${name}`;
+      extraProps.qualifiedName = this.language === 'zig'
+        ? `${this.filePath}::${receiverType}::${name}`
+        : `${receiverType}::${name}`;
     }
 
     const methodNode = this.createNode('method', name, node, extraProps);
@@ -1330,6 +1335,15 @@ export class TreeSitterExtractor {
       return true;
     }
 
+    if (resolvedKind) {
+      this.createNode(resolvedKind, name, node, {
+        docstring,
+        isExported,
+        signature: this.extractor.extractVariables?.(node, this.source)?.[0]?.signature,
+      });
+      return false;
+    }
+
     const typeAliasNode = this.createNode('type_alias', name, node, {
       docstring,
       isExported,
@@ -1548,9 +1562,12 @@ export class TreeSitterExtractor {
             const SKIP_RECEIVERS = new Set(['self', 'this', 'cls', 'super']);
             if (this.language === 'zig') {
               const root = this.getDottedExpressionRoot(func);
+              const inlineImportReceiver = receiver?.type === 'builtin_function' && getNodeText(receiver, this.source).startsWith('@import');
               if (this.isZigExternalRoot(root)) {
                 calleeName = getNodeText(func, this.source);
               } else if (this.isZigImportAlias(root)) {
+                calleeName = getNodeText(func, this.source);
+              } else if (inlineImportReceiver) {
                 calleeName = getNodeText(func, this.source);
               } else if (receiver && (receiver.type === 'identifier' || receiver.type === 'simple_identifier')) {
                 const receiverName = getNodeText(receiver, this.source);
@@ -1596,7 +1613,9 @@ export class TreeSitterExtractor {
         const receiverName = parts[0];
         const methodName = parts[parts.length - 1];
         const receiverType = receiverName ? this.getLocalType(receiverName) : undefined;
-        if (this.isZigExternalRoot(receiverName)) {
+        if (calleeName.startsWith('@import')) {
+          // Inline imports are resolved after indexing by source path + member.
+        } else if (this.isZigExternalRoot(receiverName)) {
           ref.referenceKind = 'external_call';
           if (receiverName) {
             const external = this.createNode('external_module', receiverName, node);
@@ -1627,6 +1646,21 @@ export class TreeSitterExtractor {
           ];
         } else {
           ref.referenceKind = 'calls_unresolved';
+          const memberTarget = this.createNode('external_module', 'zig_member', node);
+          if (memberTarget) {
+            this.edges.push({
+              source: callerId,
+              target: memberTarget.id,
+              kind: 'member_call',
+              line: node.startPosition.row + 1,
+              column: node.startPosition.column,
+              metadata: {
+                name: calleeName,
+                receiver: receiverName,
+                member: methodName,
+              },
+            });
+          }
         }
       }
 
@@ -1815,6 +1849,11 @@ export class TreeSitterExtractor {
       if (this.extractor!.callTypes.includes(nodeType)) {
         this.extractCall(node);
       } else if (this.language === 'zig' && this.extractor!.variableTypes.includes(nodeType)) {
+        const resolvedKind = this.extractor!.resolveTypeAliasKind?.(node, this.source);
+        if (resolvedKind === 'struct' || resolvedKind === 'enum' || resolvedKind === 'interface') {
+          this.extractTypeAlias(node);
+          return;
+        }
         this.extractVariable(node);
       } else if (INSTANTIATION_KINDS.has(nodeType)) {
         // `new Foo()` inside a function body — emit an `instantiates`

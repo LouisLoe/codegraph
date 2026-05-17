@@ -60,6 +60,22 @@ function firstIdentifier(node: SyntaxNode): SyntaxNode | undefined {
   return node.namedChildren.find(c => c.type === 'identifier' || c.type === 'type_identifier');
 }
 
+function declarationName(node: SyntaxNode, source: string): string | undefined {
+  const nameNode = firstIdentifier(node);
+  return nameNode ? getNodeText(nameNode, source) : undefined;
+}
+
+function initializerText(node: SyntaxNode, source: string): string {
+  const text = getNodeText(node, source);
+  const eqIndex = text.indexOf('=');
+  if (eqIndex < 0) return '';
+  return text.slice(eqIndex + 1).replace(/[;\s]+$/g, '').trim();
+}
+
+function isUppercaseName(name: string): boolean {
+  return /^[A-Z]/.test(name);
+}
+
 function dottedRoot(text: string): string | undefined {
   const match = text.match(/^([A-Za-z_][A-Za-z0-9_]*)\b/);
   return match?.[1];
@@ -77,6 +93,28 @@ function externalMetadata(rootName: string, fullPath: string): Record<string, un
 function isImportAlias(name: string, source: string): boolean {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`\\b(?:const|var)\\s+${escaped}\\s*=\\s*@import\\s*\\(`).test(source);
+}
+
+function isPayloadContainer(node: SyntaxNode): boolean {
+  return (
+    node.type === 'for_statement' ||
+    node.type === 'if_statement' ||
+    node.type === 'while_statement' ||
+    node.type === 'catch_expression'
+  );
+}
+
+function registerPayloadCaptures(node: SyntaxNode, source: string, ctx: ExtractorContext): void {
+  if (!isPayloadContainer(node)) return;
+  const payload = node.namedChildren.find(c => c.type === 'payload');
+  if (!payload) return;
+
+  for (const capture of payload.namedChildren.filter(c => c.type === 'identifier')) {
+    const name = getNodeText(capture, source);
+    if (!name || name === '_') continue;
+    ctx.setLocalName(name);
+    ctx.createNode('local_variable', name, capture, { signature: 'capture' });
+  }
 }
 
 function registerParameters(node: SyntaxNode, source: string, ctx: ExtractorContext): void {
@@ -242,6 +280,8 @@ export const zigExtractor: LanguageExtractor = {
     const source = ctx.source;
     const fromNodeId = ctx.nodeStack[ctx.nodeStack.length - 1];
 
+    registerPayloadCaptures(node, source, ctx);
+
     const addRef = (referenceName: string, referenceKind: 'references' | 'instantiates' | 'external_reference' | 'references_unresolved', posNode: SyntaxNode, candidates?: string[]) => {
       if (!fromNodeId || !referenceName || ZIG_BUILTIN_TYPES.has(referenceName)) return;
       ctx.addUnresolvedReference({
@@ -396,6 +436,11 @@ export const zigExtractor: LanguageExtractor = {
     if (node.type === 'field_expression') {
       const text = getNodeText(node, source);
       const member = node.namedChildren[node.namedChildren.length - 1];
+      const receiver = node.namedChildren[0];
+      if (receiver?.type === 'builtin_function' && findBuiltinName(receiver) === '@import' && member?.type === 'identifier') {
+        addRef(text, 'references', member);
+        return false;
+      }
       if (text.startsWith('.') && member) {
         addRef(getNodeText(member, source), 'references', member);
         return false;
@@ -407,7 +452,6 @@ export const zigExtractor: LanguageExtractor = {
         return false;
       }
 
-      const receiver = node.namedChildren[0];
       if (receiver?.type === 'identifier' && member?.type === 'identifier') {
         const receiverName = getNodeText(receiver, source);
         const memberName = getNodeText(member, source);
@@ -483,7 +527,21 @@ export const zigExtractor: LanguageExtractor = {
       if (child.type === 'enum_declaration') return 'enum';
       if (child.type === 'union_declaration') return 'struct';
     }
-    return undefined;
+
+    const source = _source;
+    const name = declarationName(node, source);
+    if (!name) return undefined;
+
+    const initText = initializerText(node, source);
+    const isConst = zigExtractor.isConst?.(node) ?? false;
+
+    if (/^@import\s*\([^)]*\)\s*\./.test(initText)) return 'type_alias';
+    if (/^@import\s*\(/.test(initText)) return 'import_alias';
+    if (/^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/.test(initText)) {
+      return isUppercaseName(name) ? 'type_alias' : 'namespace_alias';
+    }
+
+    return isConst ? 'constant' : 'variable';
   },
 
   getReceiverType: (node, source) => {

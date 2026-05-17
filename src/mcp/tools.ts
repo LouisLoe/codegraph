@@ -1089,9 +1089,11 @@ export class ToolHandler {
     const lines: string[] = [
       '## CodeGraph Status',
       '',
+      `**Project root:** ${cg.getProjectRoot()}`,
       `**Files indexed:** ${stats.fileCount}`,
       `**Total nodes:** ${stats.nodeCount}`,
       `**Total edges:** ${stats.edgeCount}`,
+      `**Unresolved refs:** ${stats.unresolvedRefCount}`,
       `**Database size:** ${(stats.dbSizeBytes / 1024 / 1024).toFixed(2)} MB`,
     ];
 
@@ -1114,6 +1116,24 @@ export class ToolHandler {
       if ((count as number) > 0) {
         lines.push(`- ${kind}: ${count}`);
       }
+    }
+
+    lines.push('', '### Edges by Kind:');
+    for (const [kind, count] of Object.entries(stats.edgesByKind)) {
+      if ((count as number) > 0) {
+        lines.push(`- ${kind}: ${count}`);
+      }
+    }
+
+    const nodeKindTotal = Object.values(stats.nodesByKind).reduce((sum, count) => sum + count, 0);
+    const edgeKindTotal = Object.values(stats.edgesByKind).reduce((sum, count) => sum + count, 0);
+    if (nodeKindTotal !== stats.nodeCount || edgeKindTotal !== stats.edgeCount) {
+      lines.push(
+        '',
+        '### Consistency Warning:',
+        `- node kind total ${nodeKindTotal} differs from total nodes ${stats.nodeCount}`,
+        `- edge kind total ${edgeKindTotal} differs from total edges ${stats.edgeCount}`
+      );
     }
 
     lines.push('', '### Languages:');

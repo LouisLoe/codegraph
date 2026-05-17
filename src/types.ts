@@ -37,6 +37,8 @@ export const NODE_KINDS = [
   'namespace',
   'parameter',
   'import',
+  'import_alias',
+  'namespace_alias',
   'export',
   'route',
   'component',
@@ -62,6 +64,7 @@ export type EdgeKind =
   | 'references'      // Generic reference to another symbol
   | 'calls_unresolved'// Deliberately unresolved call; receiver/type confidence is too low
   | 'references_unresolved'// Deliberately unresolved reference; scope/type confidence is too low
+  | 'member_call'     // Member call with unknown receiver/type; retained as a call-site fact without symbol resolution
   | 'external_call'   // Call into an external module/library
   | 'builtin_call'    // Call to a language builtin (e.g. Zig @intCast)
   | 'external_reference'// Reference into an external module/library
@@ -746,6 +749,9 @@ export interface GraphStats {
 
   /** Number of tracked files */
   fileCount: number;
+
+  /** Number of unresolved references retained after resolution */
+  unresolvedRefCount: number;
 
   /** Node counts by kind */
   nodesByKind: Record<NodeKind, number>;

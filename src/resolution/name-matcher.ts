@@ -7,14 +7,14 @@
 import { Node } from '../types';
 import { UnresolvedRef, ResolvedRef, ResolutionContext } from './types';
 
-const LOCAL_NODE_KINDS = new Set(['local_const', 'local_variable']);
+const LOCAL_NODE_KINDS = new Set(['local_const', 'local_variable', 'parameter']);
 
-function isCrossFileLocal(ref: UnresolvedRef, node: Node): boolean {
-  return LOCAL_NODE_KINDS.has(node.kind) && node.filePath !== ref.filePath;
+function isLexicallyUnsafeLocal(_ref: UnresolvedRef, node: Node): boolean {
+  return LOCAL_NODE_KINDS.has(node.kind);
 }
 
 function filterIllegalLocalCandidates(ref: UnresolvedRef, candidates: Node[]): Node[] {
-  return candidates.filter((candidate) => !isCrossFileLocal(ref, candidate));
+  return candidates.filter((candidate) => !isLexicallyUnsafeLocal(ref, candidate));
 }
 
 /**
@@ -25,7 +25,7 @@ export function matchByFilePath(
   ref: UnresolvedRef,
   context: ResolutionContext
 ): ResolvedRef | null {
-  if (!ref.referenceName.includes('/')) return null;
+  if (!ref.referenceName.includes('/') && !(ref.language === 'zig' && ref.referenceName.endsWith('.zig'))) return null;
 
   // Extract the filename from the path
   const fileName = ref.referenceName.split('/').pop();
@@ -94,6 +94,12 @@ export function matchByExactName(
       confidence: isCrossLanguage ? 0.5 : 0.9,
       resolvedBy: 'exact-match',
     };
+  }
+
+  // Zig has many short same-name declarations across namespaces. If import
+  // and qualified resolution did not prove the target, keep ambiguity unresolved.
+  if (ref.language === 'zig' && candidates.length > 1) {
+    return null;
   }
 
   // Multiple matches - try to narrow down

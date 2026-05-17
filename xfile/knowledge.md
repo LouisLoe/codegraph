@@ -42,6 +42,20 @@
 
 - **Zig external path 元数据**：`std.log.info`、`std.json.parseFromSlice`、`c.sqlite3_open_v2` 等仍只连到全局唯一 `external_module` root，但 `external_call`/`external_reference` 边必须带 `metadata.name/root/member_path` 保存完整 API path，避免架构依赖图和 API 使用统计退化成只有 `std`/`c`。
 
+- **Zig 局部节点不参与全局 name matching**：`local_const` / `local_variable` / `parameter` 不能作为 resolver 的普通 exact/qualified/fuzzy 目标。局部引用应在 extractor 阶段通过 lexical scope 处理，无法确认时保留 unresolved；否则同文件不同函数里的 `pattern`、`writer` 等同名局部会误连。
+
+- **Zig payload capture 是局部符号**：`for (...) |item, i|`、`if (...) |value|`、`while (...) |entry|`、`catch |err|` 的 `payload` identifier 必须登记为 local name 并建 `local_variable`（signature=`capture`），否则后续同名引用会逃逸到全局解析。
+
+- **Zig `const X = struct { ... }` 建模路径**：函数体内局部 struct 不能只走 `local_const`，必须通过 type-alias classification 建 `struct`，并继续遍历 struct body，让局部 comparator/helper namespace 内的 `fn lessThan` 等成为 `method`。
+
+- **Zig qualifiedName 必须带文件路径**：Zig 容易在不同文件/局部 namespace 里重复 `run`、`init`、`lessThan`。Zig 节点的 `qualifiedName` 使用 `<file>::<scope>::<name>`，搜索/解析依赖 `endsWith` 保持短名兼容。
+
+- **Zig imports 边目标优先 file**：`@import("x.zig")` 的 `imports` 引用在 resolver 中优先经 `resolveImportPath` 连到 `file:<resolved>`，不要通过普通 name matching 连到 `import_alias` / `type_alias`。`std` 等外部包仍可连到 `external_module`。
+
+- **Zig inline @import 调用**：`@import("cli.zig").run()` 和 `@import("types.zig").Thing` 必须保留完整 referenceName，并由 resolver 按 import 源文件 + member path 解析；不能退化成裸 `run`/`Thing` 后全局匹配。
+
+- **Zig unknown receiver 调用**：`writer.print()` 这类 receiver 类型不明的调用记录 `member_call` 边（target=`external_module:zig_member`，metadata 保存 receiver/member/name），同时保留 `calls_unresolved`，禁止解析到同名局部或项目内无关方法。
+
 - **Node 24 + web-tree-sitter OOM**：Node 24.9.0 + web-tree-sitter 0.25.10 在多语言索引时 V8 Zone OOM 崩溃。根因是 tree-sitter #5547（`scratch_query_cursor` native 内存泄漏），V8 13.6 的 CppHeap 所有权变更和 Sandbox 1TB 虚拟地址空间预留可能加剧。JSDoc 注释中不能写 `*/`（会被当作注释结束符）。
 
 - **Node 24 + Vitest 全量套件 OOM**：`npm test` 和 `npx vitest run --pool=forks --poolOptions.forks.singleFork=true` 在 Node 24.9.0 下仍可能于 WASM background compilation 触发 `Fatal process out of memory: Zone` / `Worker exited unexpectedly`，不是 `--max-old-space-size` 可解决的 JS heap 问题。Zig/解析相关改动优先用 focused test + `npm run build` 验证；全量稳定性需切到 Node 22/20 或等待 web-tree-sitter/V8 修复。

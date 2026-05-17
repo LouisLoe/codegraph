@@ -1361,8 +1361,9 @@ export class QueryBuilder {
       SELECT
         (SELECT COUNT(*) FROM nodes) AS node_count,
         (SELECT COUNT(*) FROM edges) AS edge_count,
-        (SELECT COUNT(*) FROM files) AS file_count
-    `).get() as { node_count: number; edge_count: number; file_count: number };
+        (SELECT COUNT(*) FROM files) AS file_count,
+        (SELECT COUNT(*) FROM unresolved_refs) AS unresolved_ref_count
+    `).get() as { node_count: number; edge_count: number; file_count: number; unresolved_ref_count: number };
 
     const nodesByKind = {} as Record<NodeKind, number>;
     const nodeKindRows = this.db
@@ -1392,6 +1393,7 @@ export class QueryBuilder {
       nodeCount: counts.node_count,
       edgeCount: counts.edge_count,
       fileCount: counts.file_count,
+      unresolvedRefCount: counts.unresolved_ref_count,
       nodesByKind,
       edgesByKind,
       filesByLanguage,

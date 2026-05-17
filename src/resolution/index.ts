@@ -17,7 +17,7 @@ import {
   ImportMapping,
 } from './types';
 import { matchReference } from './name-matcher';
-import { resolveViaImport, extractImportMappings, extractReExports } from './import-resolver';
+import { resolveImportPath, resolveViaImport, extractImportMappings, extractReExports } from './import-resolver';
 import { detectFrameworks } from './frameworks';
 import { loadProjectAliases, type AliasMap } from './path-aliases';
 import { logDebug } from '../errors';
@@ -483,6 +483,15 @@ export class ReferenceResolver {
 
     const candidates: ResolvedRef[] = [];
 
+    const zigInlineImportResult = this.resolveZigInlineImport(ref);
+    if (zigInlineImportResult) return zigInlineImportResult;
+
+    // Import declarations should create dependency edges to the imported
+    // file/module itself, not to the alias/import declaration symbol that
+    // happened to share the same name in the importing file.
+    const importFileResult = this.resolveImportToFile(ref);
+    if (importFileResult) return importFileResult;
+
     // Strategy 1: Try framework-specific resolution
     for (const framework of this.frameworks) {
       const result = framework.resolve(ref, this.context);
@@ -511,6 +520,63 @@ export class ReferenceResolver {
     return candidates.reduce((best, curr) =>
       curr.confidence > best.confidence ? curr : best
     );
+  }
+
+  private resolveImportToFile(ref: UnresolvedRef): ResolvedRef | null {
+    if (ref.referenceKind !== 'imports') return null;
+
+    const resolvedPath = resolveImportPath(ref.referenceName, ref.filePath, ref.language, this.context);
+    if (!resolvedPath) return null;
+
+    const fileNode = this.context.getNodesInFile(resolvedPath).find((node) => node.kind === 'file');
+    if (!fileNode) return null;
+
+    return {
+      original: ref,
+      targetNodeId: fileNode.id,
+      confidence: 0.95,
+      resolvedBy: 'import-file',
+    };
+  }
+
+  private resolveZigInlineImport(ref: UnresolvedRef): ResolvedRef | null {
+    if (ref.language !== 'zig') return null;
+    if (ref.referenceKind === 'imports') return null;
+
+    const match = ref.referenceName.match(/^@import\(\s*["']([^"']+)["']\s*\)\.(.+)$/);
+    if (!match) return null;
+
+    const [, source, memberPath] = match;
+    if (!source || !memberPath) return null;
+
+    const resolvedPath = resolveImportPath(source, ref.filePath, ref.language, this.context);
+    if (!resolvedPath) return null;
+
+    const nodes = this.context.getNodesInFile(resolvedPath);
+    const parts = memberPath.split('.').filter(Boolean);
+    const last = parts[parts.length - 1];
+    if (!last) return null;
+
+    let target: Node | undefined;
+    if (parts.length > 1) {
+      const containerName = parts[0];
+      target = nodes.find(
+        (node) =>
+          node.name === last &&
+          (node.qualifiedName.includes(`${containerName}::`) || node.qualifiedName.includes(`${containerName}.`))
+      );
+    } else {
+      target = nodes.find((node) => node.name === last && (node.isExported || node.kind === 'file'));
+    }
+
+    if (!target) return null;
+
+    return {
+      original: ref,
+      targetNodeId: target.id,
+      confidence: 0.9,
+      resolvedBy: 'zig-inline-import',
+    };
   }
 
   /**

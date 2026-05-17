@@ -144,6 +144,47 @@ describe('Resolution Module', () => {
       expect(result?.resolvedBy).toBe('exact-match');
     });
 
+    it('should not resolve references to lexical local variables by global name matching', () => {
+      const localPattern: Node = {
+        id: 'local:config.zig:mergeUserConfig:pattern:239',
+        kind: 'local_const',
+        name: 'pattern',
+        qualifiedName: 'SafetyConfig::mergeUserConfig::pattern',
+        filePath: 'core/src/safety/config.zig',
+        language: 'zig',
+        startLine: 239,
+        endLine: 239,
+        startColumn: 10,
+        endColumn: 17,
+        updatedAt: Date.now(),
+      };
+
+      const context: ResolutionContext = {
+        getNodesInFile: () => [localPattern],
+        getNodesByName: (name) => name === 'pattern' ? [localPattern] : [],
+        getNodesByQualifiedName: () => [],
+        getNodesByKind: () => [],
+        fileExists: () => true,
+        readFile: () => null,
+        getProjectRoot: () => '/test',
+        getAllFiles: () => [],
+        getNodesByLowerName: () => [],
+        getImportMappings: () => [],
+      };
+
+      const ref = {
+        fromNodeId: 'method:config.zig:SafetyConfig.computeHash:120',
+        referenceName: 'pattern',
+        referenceKind: 'references' as const,
+        line: 130,
+        column: 15,
+        filePath: 'core/src/safety/config.zig',
+        language: 'zig' as const,
+      };
+
+      expect(matchReference(ref, context)).toBeNull();
+    });
+
     it('should lower confidence for cross-module exact matches', () => {
       // Only one candidate but in a completely different module
       const candidates: Node[] = [
@@ -917,6 +958,7 @@ const sqlite_store = @import("storage/sqlite_store.zig");
 
 pub fn main() !void {
     try cli.run();
+    try @import("cli/cli.zig").run();
     const store = sqlite_store.SqliteGraphStore.init();
     _ = store;
 }
@@ -936,6 +978,13 @@ pub fn main() !void {
       expect(init).toBeDefined();
       const initCallers = cg.getCallers(init!.id);
       expect(initCallers.some((c) => c.node.name === 'main' && c.node.filePath === 'src/main.zig')).toBe(true);
+
+      const fileImportTargets = cg
+        .getOutgoingEdges('file:src/main.zig')
+        .filter((e) => e.kind === 'imports')
+        .map((e) => e.target);
+      expect(fileImportTargets).toContain('file:src/cli/cli.zig');
+      expect(fileImportTargets).toContain('file:src/storage/sqlite_store.zig');
     });
 
     it('keeps references out of Zig callees by default and includes them on request', async () => {
